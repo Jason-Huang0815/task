@@ -232,7 +232,8 @@ bool Fixture::click(const char* text) {
 
 bool Fixture::capture(const std::string& name) {
     // 截图前把 LVGL 的动画时间推完（180 ms 淡入），否则会拍到"半张旧屏 + 半张新屏"。
-    for (int i = 0; i < 20; ++i) {
+    // 跑到所有动画结束（数字滚动 420 ms、弹窗弹入 220 ms 都比 20 帧长），最多 60 帧。
+    for (int i = 0; i < 40; ++i) {
         lv_tick_inc(16);
         lv_timer_handler();
     }

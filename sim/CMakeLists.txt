@@ -51,6 +51,8 @@ set(HB_INCLUDES
 
 set(HB_UI_SRC
     "${REPO_ROOT}/components/hb_ui/src/model.cpp"
+    "${REPO_ROOT}/components/hb_ui/src/palette.cpp"
+    "${REPO_ROOT}/components/hb_ui/src/motion.cpp"
     "${REPO_ROOT}/components/hb_ui/src/nav_model.cpp"
     "${REPO_ROOT}/components/hb_ui/src/event_queue.cpp"
     "${REPO_ROOT}/components/hb_ui/src/widgets.cpp"

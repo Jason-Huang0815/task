@@ -401,3 +401,72 @@ m_backlight.setPower = [](bool on) { board_backlight_power(on); };  // 可选
 | 传感器数据、按键事件 | 心率/血氧/体温、`KeyShort/KeyLong/KeyVeryLong` | **B** |
 | 久坐阈值与 `SitState` | `SedentaryService` 与 `Alert` 发布 | **D** |
 | 设置持久化、电量、整机测试 | NVS、ADC、验收记录 | **F** |
+
+## 12. 配色与动效（新增）
+
+### 12.1 颜色令牌：不写死十六进制
+
+`ui/palette.h` 提供 5 套预设与 `Ink` 语义令牌：
+
+```cpp
+enum class PaletteId : uint8_t { Midnight, Morandi, Cyber, Forest, Sand, Count };
+enum class Ink : uint8_t { Bg, Card, CardBorder, Text, Muted, Sport, Heart, Temp,
+                           OnAccent, Track, Mask };
+
+const Palette& palette(PaletteId id);
+PaletteId currentPaletteId();
+void setPalette(PaletteId id);          // 只改全局当前配色，不重建界面
+PaletteId nextPalette(PaletteId id);    // 循环取下一套
+const char* paletteName(PaletteId id);
+uint32_t ink(Ink token);                // 令牌 → 当前配色的 0xRRGGBB
+```
+
+页面/控件只用 `Ink::Sport` 这类令牌，所以换肤不需要改页面代码。
+`widgets.h` 的所有工厂函数（`makeLabel/makeValue/makeButton/makeArc/makeBar`）
+参数类型已从 `uint32_t` 改为 `Ink`；`setColor(obj, Ink)` 同理。
+**接口变化**：这是破坏性改动，旧代码里的 `kColorXxx` 常量已删除，改用 `Ink::Xxx`。
+
+### 12.2 `UiService::applyPalette()`
+
+```cpp
+bool applyPalette(PaletteId id);   // 成功换肤返回 true
+```
+
+行为：
+
+1. 弹窗期间直接返回 `false`（遮罩透明度与卡片底色会不一致）。
+2. 先切到一块临时空白屏，避免删除"当前活动屏"（LVGL 会崩）。
+3. `setPalette(id)` → 重建六个页面对象（`Screen::recreate()`）→ 重新装载当前页。
+4. 状态栏、页点、弹层挂到新屏，文案立即刷新。
+
+### 12.3 `UiCallbacks::nextPalette`
+
+```cpp
+std::function<void()> nextPalette;  // 设置页"主题配色"行
+```
+
+`UiBridge` 已经把它接到 `m_ui.applyPalette(nextPalette(currentPaletteId()))`，
+角色 A 不需要额外接线。业务层完全无感知——配色属于界面状态，不写 NVS、不进 `Model`。
+
+### 12.4 动效 API（`ui/motion.h`）
+
+```cpp
+enum class Spring { Soft, Snappy, Pop };
+void slideIn(lv_obj_t* obj, int fromX, uint32_t ms, Spring kind);
+void popIn(lv_obj_t* obj, int centerX, int centerY, int width, int height, uint32_t ms, Spring kind);
+void popOut(lv_obj_t* obj, int centerX, int centerY, int width, int height, uint32_t ms,
+            Spring kind, void (*onDone)(lv_anim_t*));
+void countUp(lv_obj_t* label, const char* fmt, int from, int to, uint32_t ms, Spring kind);
+void springToX(lv_obj_t* obj, int targetX, uint32_t ms, Spring kind);
+```
+
+`Spring` 是阻尼谐振子解析解（Soft ζ=1.0、Snappy ζ=0.75、Pop ζ=0.5），
+超调封顶 +12%，不会出现"弹到屏幕外"的效果。时长常量在 `theme.h`：
+`kPageAnimMs=260`、`kDialogAnimMs=220`、`kDotsAnimMs=220`、`kValueAnimMs=420`。
+
+### 12.5 新增源文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `components/hb_ui/include/ui/palette.h` + `src/palette.cpp` | 5 套预设、令牌解析 |
+| `components/hb_ui/include/ui/motion.h` + `src/motion.cpp` | 弹簧曲线、滑入、弹入、数字滚动 |
