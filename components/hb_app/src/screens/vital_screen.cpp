@@ -25,27 +25,27 @@ constexpr int kWaveStep = 12;
 void VitalScreen::onCreate(lv_obj_t* parent) {
     lv_obj_t* card = ui::makeCard(parent, 24, 72, 752, 368);
 
-    ui::makeLabel(card, "心率", ui::bodyFont(), ui::kColorTextMuted, 40, 28);
-    m_hr = ui::makeValue(card, ui::clockFont(), ui::kColorHeart, 40, 58);
-    ui::makeLabel(card, "次/分", ui::bodyFont(), ui::kColorTextMuted, 236, 128);
+    ui::makeLabel(card, "心率", ui::bodyFont(), ui::Ink::Muted, 40, 28);
+    m_hr = ui::makeValue(card, ui::clockFont(), ui::Ink::Heart, 40, 58);
+    ui::makeLabel(card, "次/分", ui::bodyFont(), ui::Ink::Muted, 236, 128);
 
-    ui::makeLabel(card, "血氧 SpO2", ui::bodyFont(), ui::kColorTextMuted, 460, 28);
-    m_spo2 = ui::makeValue(card, ui::numberFont(), ui::kColorSport, 460, 64);
-    ui::makeLabel(card, "%", ui::bodyFont(), ui::kColorTextMuted, 540, 90);
+    ui::makeLabel(card, "血氧 SpO2", ui::bodyFont(), ui::Ink::Muted, 460, 28);
+    m_spo2 = ui::makeValue(card, ui::numberFont(), ui::Ink::Sport, 460, 64);
+    ui::makeLabel(card, "%", ui::bodyFont(), ui::Ink::Muted, 540, 90);
 
-    ui::makeLabel(card, "信号质量", ui::bodyFont(), ui::kColorTextMuted, 460, 150);
+    ui::makeLabel(card, "信号质量", ui::bodyFont(), ui::Ink::Muted, 460, 150);
     for (int i = 0; i < 3; ++i) {
-        m_quality[i] = ui::makeBar(card, 460 + i * 92, 186, 80, 16, ui::kColorCardBorder);
+        m_quality[i] = ui::makeBar(card, 460 + i * 92, 186, 80, 16, ui::Ink::CardBorder);
     }
 
-    ui::makeLabel(card, "PPG 波形", ui::bodyFont(), ui::kColorTextMuted, 40, 220);
+    ui::makeLabel(card, "PPG 波形", ui::bodyFont(), ui::Ink::Muted, 40, 220);
     for (int i = 0; i < kWaveCount; ++i) {
         const int height = kPulseShape[i];
         m_wave[i] = ui::makeBar(card, 40 + i * kWaveStep, kWaveBaselineY - height, 4, height,
-                                ui::kColorHeart);
+                                ui::Ink::Heart);
     }
 
-    m_disabled = ui::makeLabel(card, "未启用", ui::bodyFont(), ui::kColorTextMuted, 612, 22);
+    m_disabled = ui::makeLabel(card, "未启用", ui::bodyFont(), ui::Ink::Muted, 612, 22);
     ui::setVisible(m_disabled, false);
 }
 
@@ -72,13 +72,13 @@ void VitalScreen::refresh(const ui::Model& model) {
         }
     }
     for (int i = 0; i < 3; ++i) {
-        ui::setColor(m_quality[i], i < bars ? ui::kColorSport : ui::kColorCardBorder);
+        ui::setColor(m_quality[i], i < bars ? ui::Ink::Sport : ui::Ink::CardBorder);
     }
 
     ui::setVisible(m_disabled, !model.hrPageEnabled);
     // 未启用时波形整体压暗，避免被误读成实时数据。
     for (int i = 0; i < kWaveCount; ++i) {
-        ui::setColor(m_wave[i], model.hrPageEnabled ? ui::kColorHeart : ui::kColorCardBorder);
+        ui::setColor(m_wave[i], model.hrPageEnabled ? ui::Ink::Heart : ui::Ink::CardBorder);
     }
 }
 

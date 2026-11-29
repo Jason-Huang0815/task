@@ -1,6 +1,7 @@
 #include "app/screens/watch_face.h"
 
 #include "ui/fonts.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -13,25 +14,25 @@ namespace app {
 
 void WatchFace::onCreate(lv_obj_t* parent) {
     lv_obj_t* timeCard = ui::makeCard(parent, 24, 72, 420, 360);
-    ui::makeLabel(timeCard, "现在", ui::bodyFont(), ui::kColorTextMuted, 40, 34);
-    m_time = ui::makeValue(timeCard, ui::clockFont(), ui::kColorText, 40, 66);
-    m_date = ui::makeValue(timeCard, ui::titleFont(), ui::kColorText, 40, 214);
-    m_weekday = ui::makeValue(timeCard, ui::bodyFont(), ui::kColorTextMuted, 40, 254);
+    ui::makeLabel(timeCard, "现在", ui::bodyFont(), ui::Ink::Muted, 40, 34);
+    m_time = ui::makeValue(timeCard, ui::clockFont(), ui::Ink::Text, 40, 66);
+    m_date = ui::makeValue(timeCard, ui::titleFont(), ui::Ink::Text, 40, 214);
+    m_weekday = ui::makeValue(timeCard, ui::bodyFont(), ui::Ink::Muted, 40, 254);
 
     lv_obj_t* stepsCard = ui::makeCard(parent, 468, 72, 316, 112);
-    ui::makeLabel(stepsCard, "步数", ui::bodyFont(), ui::kColorTextMuted, 20, 14);
-    m_steps = ui::makeValue(stepsCard, ui::numberFont(), ui::kColorSport, 20, 40);
-    ui::makeLabel(stepsCard, "步", ui::bodyFont(), ui::kColorTextMuted, 196, 66);
+    ui::makeLabel(stepsCard, "步数", ui::bodyFont(), ui::Ink::Muted, 20, 14);
+    m_steps = ui::makeValue(stepsCard, ui::numberFont(), ui::Ink::Sport, 20, 40);
+    ui::makeLabel(stepsCard, "步", ui::bodyFont(), ui::Ink::Muted, 196, 66);
 
     lv_obj_t* hrCard = ui::makeCard(parent, 468, 200, 316, 112);
-    ui::makeLabel(hrCard, "心率", ui::bodyFont(), ui::kColorTextMuted, 20, 14);
-    m_hr = ui::makeValue(hrCard, ui::numberFont(), ui::kColorHeart, 20, 40);
-    ui::makeLabel(hrCard, "次/分", ui::bodyFont(), ui::kColorTextMuted, 130, 66);
+    ui::makeLabel(hrCard, "心率", ui::bodyFont(), ui::Ink::Muted, 20, 14);
+    m_hr = ui::makeValue(hrCard, ui::numberFont(), ui::Ink::Heart, 20, 40);
+    ui::makeLabel(hrCard, "次/分", ui::bodyFont(), ui::Ink::Muted, 130, 66);
 
     lv_obj_t* tempCard = ui::makeCard(parent, 468, 328, 316, 112);
-    ui::makeLabel(tempCard, "体温", ui::bodyFont(), ui::kColorTextMuted, 20, 14);
-    m_temp = ui::makeValue(tempCard, ui::numberFont(), ui::kColorTemp, 20, 40);
-    ui::makeLabel(tempCard, "℃", ui::bodyFont(), ui::kColorTextMuted, 150, 66);
+    ui::makeLabel(tempCard, "体温", ui::bodyFont(), ui::Ink::Muted, 20, 14);
+    m_temp = ui::makeValue(tempCard, ui::numberFont(), ui::Ink::Temp, 20, 40);
+    ui::makeLabel(tempCard, "℃", ui::bodyFont(), ui::Ink::Muted, 150, 66);
 }
 
 void WatchFace::onEvent(const hb::Event& event) { (void)event; }

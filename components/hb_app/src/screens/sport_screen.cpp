@@ -23,28 +23,28 @@ constexpr int kBarGap = 48;
 
 void SportScreen::onCreate(lv_obj_t* parent) {
     lv_obj_t* stepsCard = ui::makeCard(parent, 24, 72, 380, 200);
-    ui::makeLabel(stepsCard, "今日步数", ui::bodyFont(), ui::kColorTextMuted, 24, 12);
-    m_steps = ui::makeValue(stepsCard, ui::numberFont(), ui::kColorSport, 24, 34);
-    ui::makeLabel(stepsCard, "步", ui::bodyFont(), ui::kColorTextMuted, 206, 60);
+    ui::makeLabel(stepsCard, "今日步数", ui::bodyFont(), ui::Ink::Muted, 24, 12);
+    m_steps = ui::makeValue(stepsCard, ui::numberFont(), ui::Ink::Sport, 24, 34);
+    ui::makeLabel(stepsCard, "步", ui::bodyFont(), ui::Ink::Muted, 206, 60);
 
-    ui::makeLabel(stepsCard, "距离", ui::bodyFont(), ui::kColorTextMuted, 24, 126);
-    m_distance = ui::makeValue(stepsCard, ui::bodyFont(), ui::kColorText, 24, 150);
-    ui::makeLabel(stepsCard, "热量", ui::bodyFont(), ui::kColorTextMuted, 148, 126);
-    m_kcal = ui::makeValue(stepsCard, ui::bodyFont(), ui::kColorText, 148, 150);
-    ui::makeLabel(stepsCard, "活跃", ui::bodyFont(), ui::kColorTextMuted, 272, 126);
-    m_active = ui::makeValue(stepsCard, ui::bodyFont(), ui::kColorText, 272, 150);
+    ui::makeLabel(stepsCard, "距离", ui::bodyFont(), ui::Ink::Muted, 24, 126);
+    m_distance = ui::makeValue(stepsCard, ui::bodyFont(), ui::Ink::Text, 24, 150);
+    ui::makeLabel(stepsCard, "热量", ui::bodyFont(), ui::Ink::Muted, 148, 126);
+    m_kcal = ui::makeValue(stepsCard, ui::bodyFont(), ui::Ink::Text, 148, 150);
+    ui::makeLabel(stepsCard, "活跃", ui::bodyFont(), ui::Ink::Muted, 272, 126);
+    m_active = ui::makeValue(stepsCard, ui::bodyFont(), ui::Ink::Text, 272, 150);
 
     lv_obj_t* ringCard = ui::makeCard(parent, 420, 72, 356, 368);
-    ui::makeLabel(ringCard, "每日目标", ui::titleFont(), ui::kColorText, 24, 18);
-    m_ring = ui::makeArc(ringCard, 68, 66, 220, 18, ui::kColorSport, ui::kColorCardBorder);
-    m_ringPct = ui::makeValue(ringCard, ui::titleFont(), ui::kColorSport, 146, 148);
-    m_goal = ui::makeLabel(ringCard, "目标 8000 步", ui::bodyFont(), ui::kColorTextMuted, 86, 300);
+    ui::makeLabel(ringCard, "每日目标", ui::titleFont(), ui::Ink::Text, 24, 18);
+    m_ring = ui::makeArc(ringCard, 68, 66, 220, 18, ui::Ink::Sport, ui::Ink::CardBorder);
+    m_ringPct = ui::makeValue(ringCard, ui::titleFont(), ui::Ink::Sport, 146, 148);
+    m_goal = ui::makeLabel(ringCard, "目标 8000 步", ui::bodyFont(), ui::Ink::Muted, 86, 300);
 
     lv_obj_t* weekCard = ui::makeCard(parent, 24, 288, 380, 152);
-    ui::makeLabel(weekCard, "最近 7 天", ui::bodyFont(), ui::kColorTextMuted, 24, 10);
+    ui::makeLabel(weekCard, "最近 7 天", ui::bodyFont(), ui::Ink::Muted, 24, 10);
     for (int i = 0; i < kDayCount; ++i) {
         m_day[i] = ui::makeBar(weekCard, 24 + i * kBarGap, kBarBaselineY - 4, kBarW, 4,
-                               ui::kColorCardBorder);
+                               ui::Ink::CardBorder);
     }
 }
 
@@ -69,7 +69,7 @@ void SportScreen::layoutBars(const ui::Model& model) {
         lv_obj_set_pos(bar, 24 + i * kBarGap, kBarBaselineY - height);
         lv_obj_set_size(bar, kBarW, height);
         // 今天是最后一根，用主题青绿高亮；其余历史日灰蓝。
-        ui::setColor(bar, i == kDayCount - 1 ? ui::kColorSport : ui::kColorCardBorder);
+        ui::setColor(bar, i == kDayCount - 1 ? ui::Ink::Sport : ui::Ink::CardBorder);
     }
 }
 

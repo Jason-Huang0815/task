@@ -29,21 +29,21 @@ constexpr int kTrendBarW = 12;
 void TempScreen::onCreate(lv_obj_t* parent) {
     lv_obj_t* card = ui::makeCard(parent, 24, 72, 752, 368);
 
-    ui::makeLabel(card, "当前体温", ui::bodyFont(), ui::kColorTextMuted, 40, 26);
-    m_value = ui::makeValue(card, ui::clockFont(), ui::kColorTemp, 40, 56);
-    ui::makeLabel(card, "℃", ui::bodyFont(), ui::kColorTextMuted, 246, 126);
+    ui::makeLabel(card, "当前体温", ui::bodyFont(), ui::Ink::Muted, 40, 26);
+    m_value = ui::makeValue(card, ui::clockFont(), ui::Ink::Temp, 40, 56);
+    ui::makeLabel(card, "℃", ui::bodyFont(), ui::Ink::Muted, 246, 126);
 
-    ui::makeLabel(card, "与基线偏差", ui::bodyFont(), ui::kColorTextMuted, 460, 40);
-    m_delta = ui::makeValue(card, ui::numberFont(), ui::kColorTemp, 460, 74);
-    m_deltaHint = ui::makeLabel(card, "基线 36.5 ℃", ui::bodyFont(), ui::kColorTextMuted, 460, 140);
+    ui::makeLabel(card, "与基线偏差", ui::bodyFont(), ui::Ink::Muted, 460, 40);
+    m_delta = ui::makeValue(card, ui::numberFont(), ui::Ink::Temp, 460, 74);
+    m_deltaHint = ui::makeLabel(card, "基线 36.5 ℃", ui::bodyFont(), ui::Ink::Muted, 460, 140);
 
-    ui::makeLabel(card, "24 小时趋势", ui::bodyFont(), ui::kColorTextMuted, 40, 182);
+    ui::makeLabel(card, "24 小时趋势", ui::bodyFont(), ui::Ink::Muted, 40, 182);
     for (int i = 0; i < kTrendCount; ++i) {
         m_trend[i] = ui::makeBar(card, kTrendX + i * kTrendStep, kTrendBaselineY - 8, kTrendBarW, 8,
-                                 ui::kColorTemp);
+                                 ui::Ink::Temp);
     }
 
-    m_disabled = ui::makeLabel(card, "未启用", ui::bodyFont(), ui::kColorTextMuted, 612, 22);
+    m_disabled = ui::makeLabel(card, "未启用", ui::bodyFont(), ui::Ink::Muted, 612, 22);
     ui::setVisible(m_disabled, false);
 }
 
@@ -61,7 +61,7 @@ void TempScreen::layoutTrend(const ui::Model& model) {
         }
         lv_obj_set_pos(bar, kTrendX + i * kTrendStep, kTrendBaselineY - height);
         lv_obj_set_size(bar, kTrendBarW, height);
-        ui::setColor(bar, model.tempPageEnabled ? ui::kColorTemp : ui::kColorCardBorder);
+        ui::setColor(bar, model.tempPageEnabled ? ui::Ink::Temp : ui::Ink::CardBorder);
     }
 }
 
