@@ -19,19 +19,19 @@ namespace {
 const char* const kRowNames[6] = {"亮度", "久坐阈值", "震动强度",
                                   "抬腕亮屏", "主题配色", "立即同步"};
 
-constexpr int kFirstRowY = 52;
+constexpr int kFirstRowY = 56;
 constexpr int kRowStepY = 62;
-constexpr int kRowX = 24;
-constexpr int kRowW = 752;
+constexpr int kRowX = 48;
+constexpr int kRowW = 704;
 constexpr int kRowH = 56;
-constexpr int kValueX = 360;
-constexpr int kValueW = 220;
-constexpr int kMinusX = 596;
-constexpr int kPlusX = 664;
-constexpr int kStepButtonW = 56;
-constexpr int kStepButtonH = 44;
-constexpr int kStepButtonY = 6;
-constexpr int kSyncButtonW = 112;
+constexpr int kValueX = 356;
+constexpr int kValueW = 200;
+constexpr int kMinusX = 572;
+constexpr int kPlusX = 628;
+constexpr int kStepButtonW = 44;
+constexpr int kStepButtonH = 40;
+constexpr int kStepButtonY = 8;
+constexpr int kSyncButtonW = 96;
 
 int clampInt(int value, int low, int high) {
     if (value < low) {
@@ -48,16 +48,25 @@ int clampInt(int value, int low, int high) {
 void SettingsScreen::onCreate(lv_obj_t* parent) {
     for (int row = 0; row < kRowCount; ++row) {
         const int y = kFirstRowY + row * kRowStepY;
-        lv_obj_t* line = ui::makeCard(parent, kRowX, y, kRowW, kRowH);
-        ui::makeLabel(line, kRowNames[row], ui::bodyFont(), ui::Ink::Text, 20, 18);
+        // 不铺卡片：只用一条 1 px 细线分隔，和表盘页保持同一种"纸面"气质。
+        lv_obj_t* line = lv_obj_create(parent);
+        lv_obj_remove_style(line, nullptr, 0);
+        lv_obj_set_pos(line, kRowX, y);
+        lv_obj_set_size(line, kRowW, kRowH);
+        lv_obj_set_style_bg_opa(line, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_all(line, 0, 0);
+        lv_obj_clear_flag(line, LV_OBJ_FLAG_SCROLLABLE);
+        ui::makeHairline(parent, kRowX, y + kRowH - 1, kRowW, ui::Ink::CardBorder);
+        ui::makeLabel(line, kRowNames[row], ui::bodyFont(), ui::Ink::Text, 0, 18);
         m_value[row] = ui::makeValue(line, ui::bodyFont(), ui::Ink::Sport, kValueX, 18);
         lv_obj_set_width(m_value[row], kValueW);
         lv_obj_set_style_text_align(m_value[row], LV_TEXT_ALIGN_RIGHT, 0);
 
         if (row == kPalette) {
             // 配色行：一个"切换"按钮，值显示当前预设名；换肤由 UiService 重建界面完成。
-            m_plus[row] = ui::makeButton(line, kPlusX, kStepButtonY, kSyncButtonW, kStepButtonH,
-                                         "切换", ui::Ink::Temp);
+            m_plus[row] = ui::makeGhostButton(line, kPlusX, kStepButtonY, kSyncButtonW,
+                                              kStepButtonH, "切换", ui::Ink::CardBorder,
+                                              ui::Ink::Sport);
             lv_obj_add_event_cb(m_plus[row], &SettingsScreen::onTapped, LV_EVENT_CLICKED, this);
             continue;
         }
@@ -70,10 +79,10 @@ void SettingsScreen::onCreate(lv_obj_t* parent) {
             continue;
         }
 
-        m_minus[row] = ui::makeButton(line, kMinusX, kStepButtonY, kStepButtonW, kStepButtonH, "-",
-                                      ui::Ink::CardBorder, ui::Ink::Text);
-        m_plus[row] = ui::makeButton(line, kPlusX, kStepButtonY, kStepButtonW, kStepButtonH, "+",
-                                     ui::Ink::Sport);
+        m_minus[row] = ui::makeGhostButton(line, kMinusX, kStepButtonY, kStepButtonW, kStepButtonH,
+                                           "-", ui::Ink::CardBorder, ui::Ink::Text);
+        m_plus[row] = ui::makeGhostButton(line, kPlusX, kStepButtonY, kStepButtonW, kStepButtonH,
+                                          "+", ui::Ink::CardBorder, ui::Ink::Sport);
         lv_obj_add_event_cb(m_minus[row], &SettingsScreen::onTapped, LV_EVENT_CLICKED, this);
         lv_obj_add_event_cb(m_plus[row], &SettingsScreen::onTapped, LV_EVENT_CLICKED, this);
     }

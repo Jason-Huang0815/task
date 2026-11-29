@@ -24,9 +24,22 @@ lv_obj_t* makeValue(lv_obj_t* parent, const lv_font_t* font, Ink color, int x, i
 lv_obj_t* makeButton(lv_obj_t* parent, int x, int y, int w, int h, const char* text,
                      Ink bgColor, Ink textColor = Ink::OnAccent);
 
+/// 描边按钮：1 px 边框 + 透明底，用于次要操作（±、切换、取消）。
+lv_obj_t* makeGhostButton(lv_obj_t* parent, int x, int y, int w, int h, const char* text,
+                          Ink borderColor, Ink textColor);
+
 /// 270° 目标环：去掉 knob，轨道色 trackColor，进度色 color，取值范围 0–100。
 lv_obj_t* makeArc(lv_obj_t* parent, int x, int y, int size, int thickness, Ink color,
                   Ink trackColor);
+
+/// 1 px 细分割线（无圆角、无边框），用于不需要卡片的分组。
+lv_obj_t* makeHairline(lv_obj_t* parent, int x, int y, int w, Ink color);
+
+/// 电量图标：外框 + 右侧电极 + 内部填充；返回外框根对象，配合 setBatteryPercent 刷新。
+lv_obj_t* makeBattery(lv_obj_t* parent, int x, int y, Ink frame, Ink fill);
+
+/// 刷新电量图标填充比例（0–100）与颜色（低电量传 Ink::Heart）。
+void setBatteryPercent(lv_obj_t* battery, int percent, Ink fill);
 
 /// 竖条（柱状图/波形/趋势图的基本单元），圆角 w/2。
 lv_obj_t* makeBar(lv_obj_t* parent, int x, int y, int w, int h, Ink color);

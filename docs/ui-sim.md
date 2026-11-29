@@ -251,3 +251,21 @@ powershell -File tools/gen_font_subset.ps1 -CnFont "C:\Windows\Fonts\simhei.ttf"
 
 `scenarioPalette` 会额外产出 5 张配色截图（s7–s11），加上原来的 6 张，
 一共 11 张，都在 `sim/out/` 下，可直接贴进实验报告。
+
+## 11. 逐页走查与截图（v7）
+
+测试程序现在会为六个页面各留一张 800×480 截图（`out/s12_sport.png` … `out/s16_settings.png`），
+加上开机、久坐弹窗、跌倒弹窗、五套配色、字库面板，共 16 张。
+
+想手动逐页看，可以让窗口直接停在某一页（参数是 0–5）：
+
+```powershell
+.\build\bin\Release\ui_sim.exe 3      # 0 表盘 / 1 运动 / 2 心率血氧 / 3 体温 / 4 久坐 / 5 设置
+```
+
+键位不变：`1`–`6` 切页、`L` 长按（背光）、`V` 超长按（回表盘）、`A` 久坐提醒、
+`F` 跌倒弹窗、`S` 步数 +100、`Esc` 退出；鼠标可直接点按钮。
+
+**截图里的中文必须是真字**：字库用 `tools/gen_font_subset.ps1` 从源码里自动扫字符
+（`tools/font_symbols.txt` 现约 800 字），换过文案后重跑脚本、重新 configure 即可。
+

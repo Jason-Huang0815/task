@@ -59,6 +59,18 @@ void scenarioPaging(sim::Fixture& fixture, sim::Checks& checks) {
     }
     checks.expect(allMatched, "短按 6 次按 表盘→运动→心率→体温→久坐→设置→表盘 循环");
     checks.expect(fixture.nav().current() == PageId::Watch, "第 6 次短按回到表盘");
+
+    // 逐页留档，便于肉眼复核版面（构图、对齐、留白）
+    toHome(fixture);
+    const char* names[] = {"s12_sport", "s13_heart", "s14_temp", "s15_sedentary", "s16_settings"};
+    for (int i = 0; i < 5; ++i) {
+        fixture.publish(hb::EventType::KeyShort);
+        fixture.step();
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%s", names[i]);
+        checks.expect(fixture.capture(buffer), "截图写出");
+    }
+    toHome(fixture);
 }
 
 // 3. 长按切背光，超长按回表盘

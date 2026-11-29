@@ -7,11 +7,20 @@
 
 namespace hb::ui::compat {
 
+namespace {
+bool g_animations = true;
+}  // namespace
+
+
+void setAnimationsEnabled(bool enabled) { g_animations = enabled; }
+
+bool animationsEnabled() { return g_animations; }
+
 void loadScreen(lv_obj_t* screen, bool animate) {
     if (screen == nullptr) {
         return;
     }
-    if (animate) {
+    if (animate && g_animations) {
         lv_screen_load_anim(screen, LV_SCR_LOAD_ANIM_FADE_ON, kPageAnimMs, 0, false);
         return;
     }

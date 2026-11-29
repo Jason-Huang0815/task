@@ -1,27 +1,26 @@
 #include "ui/palette.h"
 
-// 调色板表：每套都保证「主文字 vs 背景」「强调色 vs 卡片」对比度 >= 4.5:1，
-// 数值由 tools/check_palette_contrast.py 校验（见仓库 tools/）。
-
 namespace hb::ui {
 namespace {
 
-constexpr Palette kPalettes[] = {
-    // 深夜青（默认）：深蓝底 + 青绿强调，原设计稿
-    {"深夜青", true, 0x0B1220, 0x152238, 0x243350, 0xF8FAFC, 0x94A3B8,
-     0x2DD4BF, 0xFF5A6E, 0xFBBF24, 0x0B1220, 0x243350, 153},
-    // 莫兰迪暮色：低饱和灰粉，安静不刺眼
-    {"莫兰迪", true, 0x1C1A1F, 0x272429, 0x3A353D, 0xF2ECEF, 0xA99FA6,
-     0xC89FA6, 0xD97B85, 0xD9B382, 0x1C1A1F, 0x3A353D, 153},
-    // 赛博紫：深紫底 + 霓虹紫，夜跑/运动感
-    {"赛博紫", true, 0x0A0616, 0x171030, 0x2A1F55, 0xEFE9FF, 0x9A8FC4,
-     0x9D7BFF, 0xFF4D8D, 0xFFC857, 0x0A0616, 0x2A1F55, 153},
-    // 森林墨：墨绿底 + 薄荷绿，护眼
-    {"森林墨", true, 0x08150F, 0x10231A, 0x1E3A2B, 0xE8F5EC, 0x8FB3A0,
-     0x34D399, 0xF87171, 0xE9C46A, 0x08150F, 0x1E3A2B, 153},
-    // 暖沙浅色：米底白卡，白天户外看得清（浅色主题，遮罩轻一些）
-    {"暖沙", false, 0xF5EFE6, 0xFFFFFF, 0xE2D6C5, 0x2B2419, 0x7A6A57,
-     0xA85A2A, 0xC0303F, 0x9A6B00, 0xFFFFFF, 0xE2D6C5, 120},
+// 五套预设：每套只给 8 个颜色 + 2 个辅助色，页面只认 Ink 令牌。
+// 取色原则：低饱和背景、单一强调色、文字与背景对比度 ≥ 7:1（浅色盘 ≥ 10:1）。
+const Palette kPalettes[] = {
+    // 深夜青：冷灰底 + 青绿强调，最稳的默认盘
+    {"深夜青", true, 0x0A0E16, 0x101724, 0x1B2739, 0xEDF2F7, 0x7F8FA3, 0x5FD3C4, 0xE4737F,
+     0xDDB36A, 0x0A0E16, 0x1B2739, 165},
+    // 莫兰迪暮色：灰粉 + 灰紫，低对比的高级灰
+    {"莫兰迪暮色", true, 0x191719, 0x221F22, 0x322D32, 0xEFE8E6, 0x9A8F8D, 0xC2A0A6,
+     0xCE7B80, 0xCDA97C, 0x191719, 0x322D32, 165},
+    // 赛博紫：仅用一支紫 + 一支粉，避免霓虹堆叠
+    {"赛博紫", true, 0x0B0916, 0x141021, 0x251F3A, 0xF1EDFF, 0x8F86AD, 0x9B84FF, 0xFF5F86,
+     0xFFC35C, 0x0B0916, 0x251F3A, 165},
+    // 森林墨：墨绿底 + 薄荷绿，安静
+    {"森林墨", true, 0x08120E, 0x0F1D17, 0x1C3026, 0xE7F2EA, 0x7F9C8D, 0x5AC8A0, 0xDC6F6B,
+     0xD8B76A, 0x08120E, 0x1C3026, 165},
+    // 暖沙：唯一浅色盘，纸张感
+    {"暖沙", false, 0xF3EEE5, 0xFFFFFF, 0xE0D4C2, 0x211D16, 0x7A6C5A, 0xA05F2C, 0xAF3A45,
+     0x87630F, 0xFFFFFF, 0xE8DECD, 120},
 };
 
 PaletteId g_current = PaletteId::Midnight;
@@ -29,27 +28,27 @@ PaletteId g_current = PaletteId::Midnight;
 }  // namespace
 
 const Palette& palette(PaletteId id) {
-    const auto index = static_cast<int>(id);
+    const int index = static_cast<int>(id);
     if (index < 0 || index >= static_cast<int>(PaletteId::Count)) {
         return kPalettes[0];
     }
     return kPalettes[index];
 }
 
-const Palette& currentPalette() { return palette(g_current); }
-
 PaletteId currentPaletteId() { return g_current; }
 
+const Palette& currentPalette() { return palette(g_current); }
+
 void setPalette(PaletteId id) {
-    const auto index = static_cast<int>(id);
+    const int index = static_cast<int>(id);
     if (index >= 0 && index < static_cast<int>(PaletteId::Count)) {
         g_current = id;
     }
 }
 
 PaletteId nextPalette(PaletteId id) {
-    const auto index = (static_cast<int>(id) + 1) % static_cast<int>(PaletteId::Count);
-    return static_cast<PaletteId>(index);
+    const int index = static_cast<int>(id);
+    return static_cast<PaletteId>((index + 1) % static_cast<int>(PaletteId::Count));
 }
 
 const char* paletteName(PaletteId id) { return palette(id).name; }
@@ -78,7 +77,7 @@ uint32_t ink(Ink token) {
         case Ink::Track:
             return p.track;
         case Ink::Mask:
-            return 0x000000;
+            return p.bg;
     }
     return p.text;
 }

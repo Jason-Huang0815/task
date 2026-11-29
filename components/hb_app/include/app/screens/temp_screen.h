@@ -5,8 +5,7 @@
 // hb_ui 的公共类型在 hb::ui 里；应用层用短别名，写页面代码更省字符。
 namespace ui = hb::ui;
 
-// 体温页：当前温度、与基线的偏差、24 小时趋势（24 根竖条）。
-// tempPageEnabled == false 时中央显示"未启用"，温度显示 --。
+// 体温页：左侧 112 px 当前温度 + 基线偏差；右侧 24 小时细柱趋势。
 
 namespace app {
 
@@ -22,17 +21,14 @@ public:
     void refresh(const ui::Model& model) override;
 
 private:
-    static constexpr int kTrendCount = 24;
-    static constexpr int kTrendBaselineY = 330;
-    static constexpr int kTrendMaxH = 120;
+    static constexpr int kTrendBars = 24;
+    static constexpr int kTrendBaselineY = 348;
 
-    void layoutTrend(const ui::Model& model);
-
-    lv_obj_t* m_value = nullptr;
+    lv_obj_t* m_temp = nullptr;
+    lv_obj_t* m_base = nullptr;
     lv_obj_t* m_delta = nullptr;
-    lv_obj_t* m_deltaHint = nullptr;
-    lv_obj_t* m_trend[kTrendCount] = {nullptr};
-    lv_obj_t* m_disabled = nullptr;
+    lv_obj_t* m_badge = nullptr;
+    lv_obj_t* m_bar[kTrendBars] = {nullptr};
 };
 
 }  // namespace app

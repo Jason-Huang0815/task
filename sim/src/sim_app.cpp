@@ -139,7 +139,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     lv_init();
 
     sim::Fixture fixture;
@@ -148,6 +148,15 @@ int main() {
         return 1;
     }
     g_fixture = &fixture;
+
+    // 可选参数：起始页序号（0–5），便于逐页截图与手工复核。
+    if (argc > 1) {
+        const int target = std::atoi(argv[1]);
+        for (int i = 0; i < target; ++i) {
+            fixture.publish(hb::EventType::KeyShort);
+            fixture.step();
+        }
+    }
 
     // 鼠标/触摸：用 LVGL 自己的 indev，页面里的按钮回调、弹窗点击都走真实链路。
     lv_indev_t* pointer = lv_indev_create();

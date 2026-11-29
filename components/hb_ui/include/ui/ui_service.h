@@ -97,6 +97,7 @@ private:
     lv_obj_t* m_statusTime = nullptr;
     lv_obj_t* m_statusState = nullptr;
     lv_obj_t* m_statusBattery = nullptr;
+    lv_obj_t* m_statusBatteryIcon = nullptr;
     lv_obj_t* m_dot[kPageCount] = {nullptr};
     lv_obj_t* m_dotPill = nullptr;  // 页点滑块：跟随当前页弹簧滑动
     lv_obj_t* m_dialogLayer = nullptr;

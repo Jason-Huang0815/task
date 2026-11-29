@@ -34,16 +34,21 @@ constexpr int kButtonRadiusPx = 26;
 // 布局
 constexpr int kSafePx = 24;        // 安全区
 constexpr int kCardRadiusPx = 16;  // 卡片圆角
+constexpr int kHairlinePx = 1;     // 分割线粗细
+constexpr int kBatteryW = 26;      // 电量图标宽
+constexpr int kBatteryH = 12;      // 电量图标高
 constexpr int kCardPadPx = 20;     // 卡片内边距
 constexpr int kCardGapPx = 16;     // 卡片间距
-constexpr int kStatusBarPx = 52;   // 顶部状态栏高度
+constexpr int kStatusBarPx = 48;   // 顶部状态栏高度
 constexpr int kDotsBarPx = 40;     // 底部页点区高度
-constexpr int kDotPx = 8;          // 页点直径
-constexpr int kDotGapPx = 12;      // 页点间距
-constexpr int kDotPillW = 22;      // 页点滑块宽度
+constexpr int kDotPx = 3;          // 页点高度（短横条）
+constexpr int kDotGapPx = 10;      // 页点间距
+constexpr int kDotDashW = 12;      // 非当前页短横宽度
+constexpr int kDotPitchPx = 22;    // 页点步距（短横 + 间隙）
+constexpr int kDotPillW = 26;      // 当前页滑块宽度
 
 // 页面内容区：状态栏与页点区之间，页面不得越界
-constexpr int kContentTopPx = kStatusBarPx;
+constexpr int kContentTopPx = kStatusBarPx + 1;  // 状态栏下沿有一条 1 px 细线
 constexpr int kContentBottomPx = kScreenHeight - kDotsBarPx;
 
 // 动画时长（弹簧动效在 motion.h 里，这里只放硬性时长）
