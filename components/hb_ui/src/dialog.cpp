@@ -1,8 +1,12 @@
 #include "ui/dialog.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 #include "ui/fonts.h"
+#include "ui/widgets.h"
+#include "ui/lvgl_compat.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -37,26 +41,34 @@ lv_obj_t* Dialog::open(lv_obj_t* parent, const DialogSpec& spec) {
     lv_obj_set_pos(root, 0, 0);
     lv_obj_set_size(root, kScreenWidth, kScreenHeight);
     lv_obj_set_style_bg_color(root, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(root, kMaskOpa, 0);
+    lv_obj_set_style_bg_opa(root, currentPalette().maskOpa, 0);
     lv_obj_set_style_border_width(root, 0, 0);
     lv_obj_set_style_pad_all(root, 0, 0);
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);  // 遮罩吞掉点击，防止穿透到下层按钮
+    lv_obj_add_flag(root, LV_OBJ_FLAG_CLICKABLE);
     m_root = root;
 
-    const int cardX = (kScreenWidth - kCardW) / 2;
+    const int cardX = (kScreenWidth - kCardW) / 2;  // 固定居中
     const int cardY = (kScreenHeight - kCardH) / 2;
+    // 卡片与遮罩同为 dialogLayer 的子对象，且后创建 → 画在遮罩上面；
+    // 若把卡片挂在遮罩里，遮罩的 60% 底色会把整张卡片一起压暗。
     lv_obj_t* card = makeCard(root, cardX, cardY, kCardW, kCardH);
+    m_card = card;
     if (card != nullptr) {
+        // lilt 风格的"弹一下"：从 92% 弹到 100%，带一点过冲。
+        // 卡片直接落到终态；弹出动画留给真机（见 motion.h 的 popIn 用法说明）。
+        lv_obj_set_pos(card, cardX, cardY);
+        lv_obj_set_size(card, kCardW, kCardH);
+        lv_obj_set_style_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(card, kDialogRadiusPx, 0);
         lv_obj_set_style_border_width(card, 3, 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(spec.accent), 0);
+        lv_obj_set_style_border_color(card, lv_color_hex(ink(spec.accent)), 0);
     }
 
     makeBar(card, 32, 28, kAccentBarW, kAccentBarH, spec.accent);
     makeLabel(card, spec.title, titleFont(), spec.accent, 56, 26);
-    makeLabel(card, spec.body, bodyFont(), kColorText, 56, 78);
-    m_countdown = makeLabel(card, "", bodyFont(), kColorTextMuted, 56, 128);
+    makeLabel(card, spec.body, bodyFont(), Ink::Text, 56, 78);
+    m_countdown = makeLabel(card, "", bodyFont(), Ink::Muted, 56, 128);
 
     const int buttonY = kCardH - kButtonHeightPx - 28;
     lv_obj_t* primary =
@@ -68,15 +80,22 @@ lv_obj_t* Dialog::open(lv_obj_t* parent, const DialogSpec& spec) {
     // 次按钮：深色底 + 浅色字，和主按钮形成主次关系。
     lv_obj_t* secondary =
         makeButton(card, kCardW - kButtonW - 32, buttonY, kButtonW, kButtonHeightPx,
-                   spec.secondaryLabel, kColorCardBorder, kColorText);
+                   spec.secondaryLabel, Ink::CardBorder, Ink::Text);
     if (secondary != nullptr) {
         lv_obj_add_event_cb(secondary, &Dialog::onSecondaryClicked, LV_EVENT_CLICKED, this);
+    }
+    if (m_card != nullptr) {
+        lv_obj_move_foreground(m_card);  // 卡片永远压在遮罩之上
     }
     return m_root;
 }
 
 void Dialog::close() {
     // 回调里可能已经删掉了祖先对象，这里只在本地指针非空时删。
+    if (m_card != nullptr) {
+        lv_obj_del(m_card);
+        m_card = nullptr;
+    }
     if (m_root != nullptr) {
         lv_obj_del(m_root);
         m_root = nullptr;

@@ -201,6 +201,10 @@ ui::UiCallbacks UiBridge::makeCallbacks() {
     callbacks.showAlert = [this](hb::AlertKind kind, int value) { m_overlay.show(kind, value); };
     callbacks.updateAlertCountdown = [this](int seconds) { m_overlay.updateCountdown(seconds); };
     callbacks.hideAlert = [this]() { m_overlay.hide(); };
+    callbacks.nextPalette = [this]() {
+        // 换肤只动界面层：UiService 自己重建六页与状态栏，业务层无感知。
+        m_ui.applyPalette(ui::nextPalette(ui::currentPaletteId()));
+    };
     callbacks.fallSos = [this]() {
         // 求助通道：与长按 SOS 手势沿用同一个事件，alert 字段标记来源。
         publish(hb::EventType::KeyVeryLong, 0, hb::AlertKind::Fall);

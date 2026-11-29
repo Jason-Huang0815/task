@@ -31,6 +31,7 @@ struct Model {
     uint8_t spo2 = 0;        // %
     int16_t tempX100 = 0;    // 摄氏度 * 100
     bool worn = false;
+    bool charging = false;
     SitPhase sit = SitPhase::WearOff;
     uint16_t sittingMin = 0;
     uint8_t snoozeCount = 0;

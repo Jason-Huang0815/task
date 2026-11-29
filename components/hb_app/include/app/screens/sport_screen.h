@@ -5,7 +5,7 @@
 // hb_ui 的公共类型在 hb::ui 里；应用层用短别名，写页面代码更省字符。
 namespace ui = hb::ui;
 
-// 运动页：380×200 步数卡（含距离/热量/活跃时长）、220 px 目标环、最近 7 天柱状图。
+// 运动页：左侧"今日步数"112 px 大字 + 目标进度条，右侧三行指标 + 最近 7 天柱状图。
 
 namespace app {
 
@@ -22,18 +22,17 @@ public:
 
 private:
     static constexpr int kDayCount = 7;
-    static constexpr int kBarMaxH = 96;
-    static constexpr int kBarBaselineY = 140;
+    static constexpr int kBarMaxH = 84;
+    static constexpr int kBarBaselineY = 412;
 
     void layoutBars(const ui::Model& model);
 
     lv_obj_t* m_steps = nullptr;
+    lv_obj_t* m_goalText = nullptr;
+    lv_obj_t* m_goalFill = nullptr;
     lv_obj_t* m_distance = nullptr;
     lv_obj_t* m_kcal = nullptr;
     lv_obj_t* m_active = nullptr;
-    lv_obj_t* m_ring = nullptr;
-    lv_obj_t* m_ringPct = nullptr;
-    lv_obj_t* m_goal = nullptr;
     lv_obj_t* m_day[kDayCount] = {nullptr};
 };
 

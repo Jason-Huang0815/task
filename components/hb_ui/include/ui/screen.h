@@ -35,6 +35,9 @@ public:
     /// 重复调用是空操作，便于宿主重复注册同一页面。
     void createScreen();
 
+    /// 换肤用：销毁并重建本页的 screen 对象（调用方负责重新装载）。
+    void recreate();
+
 protected:
     lv_obj_t* m_screen = nullptr;
 };

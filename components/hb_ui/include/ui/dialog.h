@@ -4,6 +4,8 @@
 
 #include "lvgl.h"
 
+#include "ui/palette.h"
+
 // 业务弹窗：60% 黑遮罩 + 居中卡片 + 两个动作按钮。
 // 久坐提醒（60 s，青绿）与跌倒确认（15 s，红）共用这一份实现，
 // 由 hb_app 的 AlertOverlay 决定文案、颜色和按钮动作。
@@ -15,7 +17,7 @@ struct DialogSpec {
     const char* body = "";
     const char* primaryLabel = "";
     const char* secondaryLabel = "";
-    uint32_t accent = 0x2DD4BF;
+    Ink accent = Ink::Sport;
     std::function<void()> onPrimary;
     std::function<void()> onSecondary;
 };
@@ -38,7 +40,8 @@ private:
     static void onPrimaryClicked(lv_event_t* event);
     static void onSecondaryClicked(lv_event_t* event);
 
-    lv_obj_t* m_root = nullptr;
+    lv_obj_t* m_root = nullptr;   // 遮罩
+    lv_obj_t* m_card = nullptr;   // 卡片（与遮罩同级，保证画在遮罩之上）
     lv_obj_t* m_countdown = nullptr;
     std::function<void()> m_onPrimary;
     std::function<void()> m_onSecondary;

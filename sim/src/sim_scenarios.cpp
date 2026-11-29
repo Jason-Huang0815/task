@@ -10,6 +10,7 @@
 
 #include "sim_harness.h"
 #include "ui/fonts.h"
+#include "ui/palette.h"
 
 namespace {
 
@@ -58,6 +59,18 @@ void scenarioPaging(sim::Fixture& fixture, sim::Checks& checks) {
     }
     checks.expect(allMatched, "短按 6 次按 表盘→运动→心率→体温→久坐→设置→表盘 循环");
     checks.expect(fixture.nav().current() == PageId::Watch, "第 6 次短按回到表盘");
+
+    // 逐页留档，便于肉眼复核版面（构图、对齐、留白）
+    toHome(fixture);
+    const char* names[] = {"s12_sport", "s13_heart", "s14_temp", "s15_sedentary", "s16_settings"};
+    for (int i = 0; i < 5; ++i) {
+        fixture.publish(hb::EventType::KeyShort);
+        fixture.step();
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%s", names[i]);
+        checks.expect(fixture.capture(buffer), "截图写出");
+    }
+    toHome(fixture);
 }
 
 // 3. 长按切背光，超长按回表盘
@@ -157,8 +170,9 @@ void scenarioModelRender(sim::Fixture& fixture, sim::Checks& checks) {
     // UiService 每秒才刷一次文案，推进 1 s 时钟让它真的重画
     fixture.advance(1000);
 
-    checks.expect(fixture.hasText("1234"), "表盘步数渲染为 1234");
+    // 先截图：capture() 会把"数字滚动"这类动画跑完，再断言才能看到最终值
     checks.expect(fixture.capture("s4_watch_steps"), "截图 s4_watch_steps.png 已写出");
+    checks.expect(fixture.hasText("1234"), "表盘步数渲染为 1234");
 
     fixture.publish(hb::EventType::KeyShort);  // 运动
     fixture.publish(hb::EventType::KeyShort);  // 心率
@@ -192,6 +206,14 @@ void scenarioEventStorm(sim::Fixture& fixture, sim::Checks& checks) {
 // 10. 中文字库：界面用到的汉字在字体里都有字形
 void scenarioFonts(sim::Fixture& fixture, sim::Checks& checks) {
     toHome(fixture);
+    // 先翻到设置页：那里有"主题配色 / 深夜青"等新加的文案
+    toHome(fixture);
+    for (int i = 0; i < 5; ++i) {
+        fixture.publish(hb::EventType::KeyShort);
+        fixture.step();
+    }
+    checks.expect(fixture.nav().current() == PageId::Settings, "字体场景停在设置页");
+
     const std::string all = fixture.labels();
     int checked = 0;
     int missing = 0;
@@ -225,6 +247,43 @@ void scenarioFonts(sim::Fixture& fixture, sim::Checks& checks) {
     checks.expect(checked > 0, "界面上确实有中文字符待检查");
     checks.expect(missing == 0, "界面中文全部有字形（缺失 " + std::to_string(missing) + " 个）");
     checks.expect(fixture.capture("s6_font_panel"), "截图 s6_font_panel.png 已写出");
+    toHome(fixture);
+}
+
+
+// 11. 调色板：五套预设逐套切换，截图留档，最后回到默认深色
+void scenarioPalette(sim::Fixture& fixture, sim::Checks& checks) {
+    using hb::ui::PaletteId;
+    toHome(fixture);
+    const PaletteId order[] = {PaletteId::Midnight, PaletteId::Morandi, PaletteId::Cyber,
+                               PaletteId::Forest, PaletteId::Sand};
+    const char* files[] = {"s7_palette_midnight", "s8_palette_morandi", "s9_palette_cyber",
+                           "s10_palette_forest", "s11_palette_sand"};
+    bool allApplied = true;
+    for (int i = 0; i < 5; ++i) {
+        if (hb::ui::currentPaletteId() != order[i]) {
+            fixture.ui().applyPalette(order[i]);
+            fixture.step();
+        }
+        if (hb::ui::currentPaletteId() != order[i]) {
+            allApplied = false;
+        }
+        checks.expect(fixture.capture(files[i]),
+                      std::string("截图 ") + files[i] + ".png 已写出");
+    }
+    checks.expect(allApplied, "五套调色板都能切换成功");
+    if (!fixture.hasText("现在")) {
+        std::printf("[debug] palette labels: %s\n", fixture.labels().c_str());
+    }
+    checks.expect(fixture.hasText("现在"), "换肤后页面文案仍在（界面被正确重建）");
+
+    // 浅色主题下卡片底色必须与深色不同，否则说明换肤只改了常量没重建成控件
+    const uint32_t sandCard = hb::ui::currentPalette().card;
+    checks.expect(sandCard != 0x152238u, "浅色主题的卡片色与默认深色不同");
+
+    fixture.ui().applyPalette(PaletteId::Midnight);
+    fixture.step();
+    checks.expect(hb::ui::currentPaletteId() == PaletteId::Midnight, "换肤可回到默认配色");
 }
 
 }  // namespace
@@ -248,10 +307,11 @@ int main() {
     scenarioFallTimeout(fixture, checks);
     scenarioModelRender(fixture, checks);
     scenarioEventStorm(fixture, checks);
+    scenarioPalette(fixture, checks);
     scenarioFonts(fixture, checks);
 
     checks.dump("UI SIM");
-    const int cases = 10;
+    const int cases = 11;
     if (checks.failed() == 0) {
         std::printf("ALL UI SIM TESTS PASSED (%d cases, 0 failed)\n", cases);
         std::printf("截图目录: %s\n", sim::outputDir().c_str());

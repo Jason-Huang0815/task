@@ -31,7 +31,7 @@ void AlertOverlay::show(hb::AlertKind kind, int value) {
         spec.body = "需要帮助请立即求助";
         spec.primaryLabel = "我没事";
         spec.secondaryLabel = "立即求助";
-        spec.accent = ui::kColorHeart;
+        spec.accent = ui::Ink::Heart;
         spec.onPrimary = [this]() {
             if (m_callbacks.standUp) {
                 m_callbacks.standUp();
@@ -51,7 +51,7 @@ void AlertOverlay::show(hb::AlertKind kind, int value) {
         spec.body = body;
         spec.primaryLabel = "已起身";
         spec.secondaryLabel = "稍后 10 分钟";
-        spec.accent = ui::kColorSport;
+        spec.accent = ui::Ink::Sport;
         spec.onPrimary = [this]() {
             if (m_callbacks.standUp) {
                 m_callbacks.standUp();

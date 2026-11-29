@@ -232,7 +232,8 @@ bool Fixture::click(const char* text) {
 
 bool Fixture::capture(const std::string& name) {
     // 截图前把 LVGL 的动画时间推完（180 ms 淡入），否则会拍到"半张旧屏 + 半张新屏"。
-    for (int i = 0; i < 20; ++i) {
+    // 跑到所有动画结束（数字滚动 420 ms、弹窗弹入 220 ms 都比 20 帧长），最多 60 帧。
+    for (int i = 0; i < 40; ++i) {
         lv_tick_inc(16);
         lv_timer_handler();
     }
@@ -241,13 +242,26 @@ bool Fixture::capture(const std::string& name) {
     lv_obj_t* prevScr = lv_display_get_screen_prev(m_display);
     if (prevScr != nullptr) {
         lv_obj_add_flag(prevScr, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_opa(lv_display_get_screen_active(m_display), LV_OPA_COVER, 0);
-        lv_refr_now(m_display);
     }
+    // 无论有没有上一屏，都把当前屏强制摆正，再整体重绘一次，
+    // 否则会拍到动画中间态（透明屏 = 全黑）。
+    lv_obj_t* actScr = lv_display_get_screen_active(m_display);
+    if (actScr != nullptr) {
+        lv_obj_remove_flag(actScr, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_opa(actScr, LV_OPA_COVER, 0);
+        lv_obj_set_x(actScr, 0);
+    }
+    lv_refr_now(m_display);
     if (std::getenv("SIM_DEBUG") != nullptr) {
         std::printf("[debug] tick=%u\n", static_cast<unsigned>(lv_tick_get()));
         lv_obj_t* act = lv_display_get_screen_active(m_display);
         lv_obj_t* prev = lv_display_get_screen_prev(m_display);
+        lv_obj_t* dbgAct = lv_display_get_screen_active(m_display);
+        std::printf("[debug] %s children=%d x=%d y=%d w=%d\n", name.c_str(),
+                    dbgAct ? static_cast<int>(lv_obj_get_child_count(dbgAct)) : -1,
+                    dbgAct ? static_cast<int>(lv_obj_get_x(dbgAct)) : -1,
+                    dbgAct ? static_cast<int>(lv_obj_get_y(dbgAct)) : -1,
+                    dbgAct ? static_cast<int>(lv_obj_get_width(dbgAct)) : -1);
         std::printf("[debug] %s act=%p prev=%p act_opa=%d prev_hidden=%d\n", name.c_str(),
                     static_cast<void*>(act), static_cast<void*>(prev),
                     static_cast<int>(lv_obj_get_style_opa(act, LV_PART_MAIN)),
@@ -260,8 +274,21 @@ bool Fixture::capture(const std::string& name) {
     if (!ensureDir(dir)) {
         return false;
     }
+    lv_obj_invalidate(lv_display_get_screen_active(m_display));
     lv_refr_now(m_display);
     const std::string path = dir + "/" + name + ".png";
+#if LV_USE_SNAPSHOT
+    // 直接从活动屏抓快照，绕开"刷新区域为空"导致读到旧缓冲/全黑的问题。
+    lv_draw_buf_t* shot = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_ARGB8888);
+    if (shot != nullptr && shot->data != nullptr) {
+        const bool ok = savePng(path.c_str(), shot->data, static_cast<int>(shot->header.w),
+                                static_cast<int>(shot->header.h));
+        lv_draw_buf_destroy(shot);
+        if (ok) {
+            return true;
+        }
+    }
+#endif
     return savePng(path.c_str(), m_buffer, kWidth, kHeight);
 }
 

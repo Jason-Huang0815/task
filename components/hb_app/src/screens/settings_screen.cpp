@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "ui/fonts.h"
+#include "ui/palette.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -15,21 +16,22 @@ namespace ui = hb::ui;
 namespace app {
 namespace {
 
-const char* const kRowNames[5] = {"亮度", "久坐阈值", "震动强度", "抬腕亮屏", "立即同步"};
+const char* const kRowNames[6] = {"亮度", "久坐阈值", "震动强度",
+                                  "抬腕亮屏", "主题配色", "立即同步"};
 
-constexpr int kFirstRowY = 60;
-constexpr int kRowStepY = 68;
-constexpr int kRowX = 24;
-constexpr int kRowW = 752;
-constexpr int kRowH = 64;
-constexpr int kValueX = 360;
-constexpr int kValueW = 220;
-constexpr int kMinusX = 596;
-constexpr int kPlusX = 664;
-constexpr int kStepButtonW = 56;
-constexpr int kStepButtonH = 48;
+constexpr int kFirstRowY = 56;
+constexpr int kRowStepY = 62;
+constexpr int kRowX = 48;
+constexpr int kRowW = 704;
+constexpr int kRowH = 56;
+constexpr int kValueX = 356;
+constexpr int kValueW = 200;
+constexpr int kMinusX = 572;
+constexpr int kPlusX = 628;
+constexpr int kStepButtonW = 44;
+constexpr int kStepButtonH = 40;
 constexpr int kStepButtonY = 8;
-constexpr int kSyncButtonW = 112;
+constexpr int kSyncButtonW = 96;
 
 int clampInt(int value, int low, int high) {
     if (value < low) {
@@ -46,24 +48,41 @@ int clampInt(int value, int low, int high) {
 void SettingsScreen::onCreate(lv_obj_t* parent) {
     for (int row = 0; row < kRowCount; ++row) {
         const int y = kFirstRowY + row * kRowStepY;
-        lv_obj_t* line = ui::makeCard(parent, kRowX, y, kRowW, kRowH);
-        ui::makeLabel(line, kRowNames[row], ui::bodyFont(), ui::kColorText, 20, 22);
-        m_value[row] = ui::makeValue(line, ui::bodyFont(), ui::kColorSport, kValueX, 22);
+        // 不铺卡片：只用一条 1 px 细线分隔，和表盘页保持同一种"纸面"气质。
+        lv_obj_t* line = lv_obj_create(parent);
+        lv_obj_remove_style(line, nullptr, 0);
+        lv_obj_set_pos(line, kRowX, y);
+        lv_obj_set_size(line, kRowW, kRowH);
+        lv_obj_set_style_bg_opa(line, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_all(line, 0, 0);
+        lv_obj_clear_flag(line, LV_OBJ_FLAG_SCROLLABLE);
+        ui::makeHairline(parent, kRowX, y + kRowH - 1, kRowW, ui::Ink::CardBorder);
+        ui::makeLabel(line, kRowNames[row], ui::bodyFont(), ui::Ink::Text, 0, 18);
+        m_value[row] = ui::makeValue(line, ui::bodyFont(), ui::Ink::Sport, kValueX, 18);
         lv_obj_set_width(m_value[row], kValueW);
         lv_obj_set_style_text_align(m_value[row], LV_TEXT_ALIGN_RIGHT, 0);
 
-        if (row == kSync) {
-            // 同步行只给一个动作按钮，值由 fmtSync 决定（待同步/同步中/已同步）。
-            m_plus[row] = ui::makeButton(line, kPlusX, kStepButtonY, kSyncButtonW, kStepButtonH,
-                                         "同步", ui::kColorSport);
+        if (row == kPalette) {
+            // 配色行：一个"切换"按钮，值显示当前预设名；换肤由 UiService 重建界面完成。
+            m_plus[row] = ui::makeGhostButton(line, kPlusX, kStepButtonY, kSyncButtonW,
+                                              kStepButtonH, "切换", ui::Ink::CardBorder,
+                                              ui::Ink::Sport);
             lv_obj_add_event_cb(m_plus[row], &SettingsScreen::onTapped, LV_EVENT_CLICKED, this);
             continue;
         }
 
-        m_minus[row] = ui::makeButton(line, kMinusX, kStepButtonY, kStepButtonW, kStepButtonH, "-",
-                                      ui::kColorCardBorder, ui::kColorText);
-        m_plus[row] = ui::makeButton(line, kPlusX, kStepButtonY, kStepButtonW, kStepButtonH, "+",
-                                     ui::kColorSport);
+        if (row == kSync) {
+            // 同步行只给一个动作按钮，值由 fmtSync 决定（待同步/同步中/已同步）。
+            m_plus[row] = ui::makeButton(line, kPlusX, kStepButtonY, kSyncButtonW, kStepButtonH,
+                                         "同步", ui::Ink::Sport);
+            lv_obj_add_event_cb(m_plus[row], &SettingsScreen::onTapped, LV_EVENT_CLICKED, this);
+            continue;
+        }
+
+        m_minus[row] = ui::makeGhostButton(line, kMinusX, kStepButtonY, kStepButtonW, kStepButtonH,
+                                           "-", ui::Ink::CardBorder, ui::Ink::Text);
+        m_plus[row] = ui::makeGhostButton(line, kPlusX, kStepButtonY, kStepButtonW, kStepButtonH,
+                                          "+", ui::Ink::CardBorder, ui::Ink::Sport);
         lv_obj_add_event_cb(m_minus[row], &SettingsScreen::onTapped, LV_EVENT_CLICKED, this);
         lv_obj_add_event_cb(m_plus[row], &SettingsScreen::onTapped, LV_EVENT_CLICKED, this);
     }
@@ -84,6 +103,12 @@ void SettingsScreen::onTapped(lv_event_t* event) {
 
 void SettingsScreen::handleTap(lv_obj_t* target) {
     if (target == nullptr) {
+        return;
+    }
+    if (target == m_plus[kPalette]) {
+        if (m_callbacks.nextPalette) {
+            m_callbacks.nextPalette();
+        }
         return;
     }
     if (target == m_plus[kSync]) {
@@ -152,6 +177,7 @@ void SettingsScreen::updateLabels() {
     std::snprintf(buffer, sizeof(buffer), "%d 档", m_amount[kVibration]);
     ui::setText(m_value[kVibration], buffer);
     ui::setText(m_value[kWrist], m_wristOn ? "开" : "关");
+    ui::setText(m_value[kPalette], ui::paletteName(ui::currentPaletteId()));
 }
 
 void SettingsScreen::refresh(const ui::Model& model) {

@@ -10,6 +10,10 @@ namespace hb::ui::compat {
 /// 装载屏幕。animate=true 时 180ms 淡入（LV_SCR_LOAD_ANIM_FADE_ON），否则立即切换。
 void loadScreen(lv_obj_t* screen, bool animate);
 
+/// 关闭/开启切页动画：仿真与单元测试里关掉，截屏才拿到确定的一帧。
+void setAnimationsEnabled(bool enabled);
+bool animationsEnabled();
+
 /// 当前活动屏。
 lv_obj_t* activeScreen();
 

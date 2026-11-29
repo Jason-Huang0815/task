@@ -18,7 +18,7 @@ void Screen::createScreen() {
     }
     lv_obj_remove_style(m_screen, nullptr, 0);
     lv_obj_set_size(m_screen, kScreenWidth, kScreenHeight);
-    lv_obj_set_style_bg_color(m_screen, lv_color_hex(kColorBg), 0);
+    lv_obj_set_style_bg_color(m_screen, lv_color_hex(ink(Ink::Bg)), 0);
     lv_obj_set_style_bg_opa(m_screen, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(m_screen, 0, 0);
     lv_obj_set_style_pad_all(m_screen, 0, 0);
@@ -67,6 +67,34 @@ void ScreenManager::show(PageId id, bool animate) {
     }
     compat::loadScreen(target->screen(), animate);
     m_active = index;
+    target->onEnter();
+}
+
+void Screen::recreate() {
+    if (m_screen != nullptr) {
+        compat::deleteObj(m_screen);
+        m_screen = nullptr;
+    }
+    createScreen();
+}
+
+void ScreenManager::recreateAll() {
+    for (int i = 0; i < kPageCount; ++i) {
+        if (m_screens[i] != nullptr) {
+            m_screens[i]->recreate();
+        }
+    }
+}
+
+void ScreenManager::reload() {
+    if (m_active < 0 || m_active >= kPageCount) {
+        return;
+    }
+    Screen* target = m_screens[m_active];
+    if (target == nullptr || target->screen() == nullptr) {
+        return;
+    }
+    compat::loadScreen(target->screen(), false);
     target->onEnter();
 }
 

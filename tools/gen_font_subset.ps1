@@ -14,7 +14,7 @@
 param(
     [string]$OutDir = "",
     [string]$CnFont = "C:\Windows\Fonts\Deng.ttf",
-    [string]$NumFont = "C:\Windows\Fonts\consola.ttf",
+    [string]$NumFont = "C:\Windows\Fonts\bahnschrift.ttf",
     [string]$SymbolFile = ""
 )
 
