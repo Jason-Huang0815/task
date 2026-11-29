@@ -4,6 +4,8 @@
 
 #include "ui/fonts.h"
 #include "ui/lvgl_compat.h"
+#include "ui/motion.h"
+#include "ui/palette.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -53,7 +55,7 @@ bool UiService::begin(lv_obj_t* statusHost, const UiConfig& config) {
     m_brightness = -1;  // 强制把默认亮度真正下发一次
     applyBrightness(config.brightnessDefaultPct);
     updateChrome(snapshot());
-    syncDots(static_cast<int>(m_screens.active()));
+    syncDots(static_cast<int>(m_screens.active()), false);
     return true;
 }
 
@@ -219,7 +221,7 @@ void UiService::showPage(PageId id, bool animate) {
 
     const Model snap = snapshot();
     updateChrome(snap);
-    syncDots(static_cast<int>(m_screens.active()));
+    syncDots(static_cast<int>(m_screens.active()), animate);
     m_screens.refresh(snap);
     m_dirty = true;
 }
@@ -234,16 +236,16 @@ void UiService::attachChrome(lv_obj_t* host) {
     lv_obj_remove_style(m_statusBar, nullptr, 0);
     lv_obj_set_pos(m_statusBar, 0, 0);
     lv_obj_set_size(m_statusBar, kScreenWidth, kStatusBarPx);
-    lv_obj_set_style_bg_color(m_statusBar, lv_color_hex(kColorCard), 0);
+    lv_obj_set_style_bg_color(m_statusBar, lv_color_hex(ink(Ink::Card)), 0);
     lv_obj_set_style_bg_opa(m_statusBar, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(m_statusBar, 0, 0);
     lv_obj_set_style_radius(m_statusBar, 0, 0);
     lv_obj_set_style_pad_all(m_statusBar, 0, 0);
     lv_obj_remove_flag(m_statusBar, LV_OBJ_FLAG_SCROLLABLE);
 
-    m_statusTime = makeLabel(m_statusBar, "--:--", textFont(), kColorText, kSafePx, 16);
-    m_statusState = makeLabel(m_statusBar, "", textFont(), kColorTextMuted, 128, 16);
-    m_statusBattery = makeLabel(m_statusBar, "", textFont(), kColorTextMuted, 704, 16);
+    m_statusTime = makeLabel(m_statusBar, "--:--", textFont(), Ink::Text, kSafePx, 16);
+    m_statusState = makeLabel(m_statusBar, "", textFont(), Ink::Muted, 128, 16);
+    m_statusBattery = makeLabel(m_statusBar, "", textFont(), Ink::Muted, 704, 16);
 
     // 页点栏：6 个圆点指示当前位置
     m_dotsBar = lv_obj_create(host);
@@ -260,7 +262,14 @@ void UiService::attachChrome(lv_obj_t* host) {
     const int dotY = (kDotsBarPx - kDotPx) / 2;
     for (int i = 0; i < kPageCount; ++i) {
         m_dot[i] = makeBar(m_dotsBar, startX + i * kDotGapPx, dotY, kDotPx, kDotPx,
-                           kColorCardBorder);
+                           Ink::CardBorder);
+    }
+
+    // 滑块：比圆点宽，盖住当前页那一点；切页时用弹簧滑过去（lilt 那种"跟手"感）。
+    m_dotPill = makeBar(m_dotsBar, startX - (kDotPillW - kDotPx) / 2, dotY, kDotPillW, kDotPx,
+                        Ink::Sport);
+    if (m_dotPill != nullptr) {
+        lv_obj_set_style_radius(m_dotPill, kDotPx / 2, 0);
     }
 
     // 弹层：全屏、透明、默认隐藏；Dialog 由 hb_app 的 AlertOverlay 在其上创建
@@ -291,6 +300,7 @@ void UiService::detachChrome() {
     for (int i = 0; i < kPageCount; ++i) {
         m_dot[i] = nullptr;
     }
+    m_dotPill = nullptr;
 }
 
 void UiService::updateChrome(const Model& model) {
@@ -316,13 +326,63 @@ void UiService::updateChrome(const Model& model) {
     }
 }
 
-void UiService::syncDots(int index) {
+void UiService::syncDots(int index, bool animate) {
+    if (index < 0 || index >= kPageCount) {
+        return;
+    }
+    const int totalWidth = kPageCount * kDotGapPx;
+    const int startX = (kScreenWidth - totalWidth) / 2;
     for (int i = 0; i < kPageCount; ++i) {
         if (m_dot[i] == nullptr) {
             continue;
         }
-        setColor(m_dot[i], i == index ? kColorSport : kColorCardBorder);
+        // 当前页那一点被滑块盖住，保持低调，避免滑块两侧出现"毛边"
+        setColor(m_dot[i], i == index ? Ink::Sport : Ink::CardBorder);
     }
+    if (m_dotPill == nullptr) {
+        return;
+    }
+    setColor(m_dotPill, Ink::Sport);
+    const int targetX = startX + index * kDotGapPx - (kDotPillW - kDotPx) / 2;
+    if (animate && m_started) {
+        springToX(m_dotPill, targetX, kDotsAnimMs, Spring::Snappy);
+    } else {
+        lv_obj_set_x(m_dotPill, targetX);
+    }
+}
+
+bool UiService::applyPalette(PaletteId id) {
+    if (id == currentPaletteId()) {
+        return false;
+    }
+    if (m_dialogVisible) {
+        return false;  // 弹窗期间换肤会让遮罩与卡片底色对不上，先不换
+    }
+    // 先切到一块临时空白屏：LVGL 不允许删除"当前活动屏"，否则后面重建时会崩。
+    lv_obj_t* scratch = lv_obj_create(nullptr);
+    if (scratch != nullptr) {
+        lv_obj_remove_style(scratch, nullptr, 0);
+        lv_obj_set_size(scratch, kScreenWidth, kScreenHeight);
+        lv_obj_set_style_bg_color(scratch, lv_color_hex(ink(Ink::Bg)), 0);
+        lv_obj_set_style_bg_opa(scratch, LV_OPA_COVER, 0);
+        lv_screen_load(scratch);
+    }
+    detachChrome();
+    setPalette(id);
+    m_screens.recreateAll();
+    m_screens.reload();
+    Screen* active = m_screens.activeScreen();
+    attachChrome(active != nullptr ? active->screen() : nullptr);
+    const Model snap = snapshot();
+    updateChrome(snap);
+    syncDots(static_cast<int>(m_screens.active()), false);
+    m_screens.refresh(snap);
+    if (scratch != nullptr) {
+        lv_obj_delete(scratch);
+    }
+    // 换肤后不做整屏位移/透明度动画：screen 对象不是普通容器，直接用遮罩淡入更稳。
+    m_dirty = true;
+    return true;
 }
 
 void UiService::applyBrightness(int pct) {

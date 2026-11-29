@@ -9,6 +9,7 @@
 #include "ui/event_queue.h"
 #include "ui/model.h"
 #include "ui/nav_model.h"
+#include "ui/palette.h"
 #include "ui/port.h"
 #include "ui/screen_manager.h"
 
@@ -37,6 +38,8 @@ struct UiCallbacks {
     std::function<void()> hideAlert;
     /// 跌倒弹窗"立即求助"：按 SOS 处理。其余页面不使用这个动作。
     std::function<void()> fallSos;
+    /// 设置页"主题配色"行：切到下一套预设（界面自己重建，不回写业务层）。
+    std::function<void()> nextPalette;
 };
 
 class UiService {
@@ -66,6 +69,9 @@ public:
     /// 关闭业务弹窗并解锁导航；页面按钮、弹窗按钮、倒计时结束都走这里。
     void dismissAlert();
 
+    /// 切换配色：重建全部页面与状态栏，当前页淡入。弹窗期间返回 false。
+    bool applyPalette(PaletteId id);
+
 private:
     void handleEvent(const hb::Event& event, uint32_t nowMs);
     void openAlert(hb::AlertKind kind, int value, uint32_t nowMs);
@@ -73,7 +79,7 @@ private:
     void attachChrome(lv_obj_t* host);
     void detachChrome();
     void updateChrome(const Model& model);
-    void syncDots(int index);
+    void syncDots(int index, bool animate);
     void applyBrightness(int pct);
 
     UiConfig m_config;
@@ -92,6 +98,7 @@ private:
     lv_obj_t* m_statusState = nullptr;
     lv_obj_t* m_statusBattery = nullptr;
     lv_obj_t* m_dot[kPageCount] = {nullptr};
+    lv_obj_t* m_dotPill = nullptr;  // 页点滑块：跟随当前页弹簧滑动
     lv_obj_t* m_dialogLayer = nullptr;
 
     bool m_started = false;

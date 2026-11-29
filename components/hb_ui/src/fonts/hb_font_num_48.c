@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 48 px
  * Bpp: 4
- * Opts: --font C:\Windows\Fonts\consola.ttf --size 48 --bpp 4 --format lvgl --no-compress --lv-font-name hb_font_num_48 --lv-include lvgl.h --symbols 0123456789:./-%°℃  -o components\hb_ui\src\fonts\hb_font_num_48.c
+ * Opts: --font C:\Windows\Fonts\consola.ttf --size 48 --bpp 4 --format lvgl --no-compress --lv-font-name hb_font_num_48 --lv-include lvgl.h --symbols 0123456789:./-%°℃  -o E:\HarnessWorkspace\projects\esp32-band-roleE\repo_work\components\hb_ui\src\fonts\hb_font_num_48.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

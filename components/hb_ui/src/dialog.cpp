@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "ui/fonts.h"
+#include "ui/motion.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -37,7 +38,7 @@ lv_obj_t* Dialog::open(lv_obj_t* parent, const DialogSpec& spec) {
     lv_obj_set_pos(root, 0, 0);
     lv_obj_set_size(root, kScreenWidth, kScreenHeight);
     lv_obj_set_style_bg_color(root, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(root, kMaskOpa, 0);
+    lv_obj_set_style_bg_opa(root, currentPalette().maskOpa, 0);
     lv_obj_set_style_border_width(root, 0, 0);
     lv_obj_set_style_pad_all(root, 0, 0);
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
@@ -48,15 +49,17 @@ lv_obj_t* Dialog::open(lv_obj_t* parent, const DialogSpec& spec) {
     const int cardY = (kScreenHeight - kCardH) / 2;
     lv_obj_t* card = makeCard(root, cardX, cardY, kCardW, kCardH);
     if (card != nullptr) {
+        // lilt 风格的"弹一下"：从 92% 弹到 100%，带一点过冲。
+        popIn(card, cardX, cardY, kCardW, kCardH, kDialogAnimMs, Spring::Pop);
         lv_obj_set_style_radius(card, kDialogRadiusPx, 0);
         lv_obj_set_style_border_width(card, 3, 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(spec.accent), 0);
+        lv_obj_set_style_border_color(card, lv_color_hex(ink(spec.accent)), 0);
     }
 
     makeBar(card, 32, 28, kAccentBarW, kAccentBarH, spec.accent);
     makeLabel(card, spec.title, titleFont(), spec.accent, 56, 26);
-    makeLabel(card, spec.body, bodyFont(), kColorText, 56, 78);
-    m_countdown = makeLabel(card, "", bodyFont(), kColorTextMuted, 56, 128);
+    makeLabel(card, spec.body, bodyFont(), Ink::Text, 56, 78);
+    m_countdown = makeLabel(card, "", bodyFont(), Ink::Muted, 56, 128);
 
     const int buttonY = kCardH - kButtonHeightPx - 28;
     lv_obj_t* primary =
@@ -68,7 +71,7 @@ lv_obj_t* Dialog::open(lv_obj_t* parent, const DialogSpec& spec) {
     // 次按钮：深色底 + 浅色字，和主按钮形成主次关系。
     lv_obj_t* secondary =
         makeButton(card, kCardW - kButtonW - 32, buttonY, kButtonW, kButtonHeightPx,
-                   spec.secondaryLabel, kColorCardBorder, kColorText);
+                   spec.secondaryLabel, Ink::CardBorder, Ink::Text);
     if (secondary != nullptr) {
         lv_obj_add_event_cb(secondary, &Dialog::onSecondaryClicked, LV_EVENT_CLICKED, this);
     }

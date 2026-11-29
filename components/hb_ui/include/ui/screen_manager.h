@@ -21,6 +21,12 @@ public:
     /// 切到某页。目标未注册时保持原页不动；同一页重复调用无副作用。
     void show(PageId id, bool animate = true);
 
+    /// 重建所有已注册页面的 screen 对象（切配色时用），不改变 m_active。
+    void recreateAll();
+
+    /// 换肤后重新装载当前页（不做淡入，由调用方决定动效）。
+    void reload();
+
     /// 只刷新当前可见页。
     void refresh(const Model& model);
 

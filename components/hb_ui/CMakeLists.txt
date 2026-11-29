@@ -6,6 +6,8 @@ file(GLOB HB_FONT_SRC "src/fonts/*.c")
 idf_component_register(
     SRCS
         "src/model.cpp"
+        "src/palette.cpp"
+        "src/motion.cpp"
         "src/nav_model.cpp"
         "src/event_queue.cpp"
         "src/widgets.cpp"
