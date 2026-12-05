@@ -36,7 +36,7 @@
 
 /* bsp_glue.c 提供的 C 接口 */
 extern "C" {
-esp_lcd_panel_handle_t hb_bsp_display_init(void);
+esp_lcd_panel_handle_t hb_bsp_display_init(uint32_t* width, uint32_t* height);
 uint32_t hb_bsp_lcd_id(void);
 esp_err_t hb_bsp_touch_init(void);
 int hb_bsp_touch_scan(uint16_t* x, uint16_t* y);
@@ -55,6 +55,10 @@ constexpr const char* kTag = "ui_port";
 
 constexpr uint32_t kHres = 800;
 constexpr uint32_t kVres = 480;
+/* 面板是 16 位 RGB565：每像素 2 字节。
+ * 别用 sizeof(lv_color_t)：LVGL 9 的 lv_color_t 是 RGB888（3 字节），
+ * 拿它算缓冲/拷贝长度，会给 768 KB 的帧缓冲多写 384 KB，直接踩内存。 */
+constexpr uint32_t kBytesPerPixel = 2;
 /* 分带渲染：每次刷 40 行，写 PSRAM 的量小，屏幕 DMA 不会被拖慢 */
 constexpr uint32_t kLinesPerChunk = 40;
 
@@ -86,8 +90,9 @@ void lvgl_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
     (void)area;
     auto* panel = static_cast<esp_lcd_panel_handle_t>(lv_display_get_user_data(disp));
 
-    /* 画布 → 展板整块拷贝（PSRAM 内部，768 KB，毫秒级） */
-    memcpy(g_display_fb, px_map, static_cast<size_t>(kHres) * kVres * sizeof(lv_color_t));
+    /* 画布 → 展板整块拷贝（RGB565：800×480×2 = 768 KB，PSRAM 内部，毫秒级） */
+    memcpy(g_display_fb, px_map,
+           static_cast<size_t>(kHres) * kVres * kBytesPerPixel);
     /* 快递员永远只从展板搬 */
     esp_lcd_panel_draw_bitmap(panel, 0, 0, static_cast<int>(kHres), static_cast<int>(kVres),
                               g_display_fb);
@@ -96,12 +101,19 @@ void lvgl_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
 }
 
 bool bringup_display() {
-    esp_lcd_panel_handle_t panel = hb_bsp_display_init();
+    uint32_t panel_w = 0;
+    uint32_t panel_h = 0;
+    esp_lcd_panel_handle_t panel = hb_bsp_display_init(&panel_w, &panel_h);
     if (panel == nullptr) {
         ESP_LOGE(kTag, "RGB 面板创建失败");
         return false;
     }
-    ESP_LOGI(kTag, "面板 ID: 0x%04X", (unsigned)hb_bsp_lcd_id());
+    ESP_LOGI(kTag, "面板 ID: 0x%04X, %ux%u", (unsigned)hb_bsp_lcd_id(),
+             (unsigned)panel_w, (unsigned)panel_h);
+    if (panel_w != kHres || panel_h != kVres) {
+        ESP_LOGW(kTag, "面板分辨率 %ux%u 与界面按 %ux%u 布局不符，坐标和布局会错位",
+                 (unsigned)panel_w, (unsigned)panel_h, (unsigned)kHres, (unsigned)kVres);
+    }
 
     void* fb0 = nullptr;
     void* fb1 = nullptr;
@@ -133,9 +145,10 @@ bool bringup_display() {
     lv_display_t* disp =
         lv_display_create(static_cast<int32_t>(kHres), static_cast<int32_t>(kVres));
     lv_display_set_user_data(disp, panel);
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(disp, lvgl_flush_cb);
     lv_display_set_buffers(disp, fb0, nullptr,
-                           static_cast<uint32_t>(kHres * kVres * sizeof(lv_color_t)),
+                           static_cast<uint32_t>(kHres * kVres * kBytesPerPixel),
                            LV_DISPLAY_RENDER_MODE_FULL);
     lvgl_port_unlock();
 
