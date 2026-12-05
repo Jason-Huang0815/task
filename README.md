@@ -52,7 +52,7 @@
 
 ## 0. 当前状态（先读这一段）
 
-**仓库根目录是联调固件入口。** 主工程使用正点原子 RGB 屏和 GT9xxx 触摸驱动。MPU6050 与触摸共用 I2C1（SDA 为 GPIO39，SCL 为 GPIO38）。板载计步器的累计步数同时用于串口、表盘和运动页。
+**仓库根目录是联调固件入口。** 主工程使用正点原子 RGB 屏和 GT9xxx 触摸驱动。MPU6050 与触摸共用 I2C1（SDA 为 GPIO39，SCL 为 GPIO38）；体温传感器 TMP117 走 **IO11/IO12 的软件 I2C**——ESP32-S3 只有 2 个 I2C 控制器，41/42 与 38/39 已分别被板载器件和触摸占满，详见 [`docs/pinout.md`](docs/pinout.md) 1.5 节。板载计步器的累计步数同时用于串口、表盘和运动页。
 
 老师提供的 [LVGL 8.4 课程框架](firmware/health-band/README.md) 可以单独构建，用演示数据运行六页界面，也供联调固件排查刷屏和触摸问题时参考。
 
@@ -95,7 +95,7 @@
 | 主控 | ESP32-S3-WROOM-1 **N16R8** | 16 MB Flash + 8 MB PSRAM | — |
 | 六轴 IMU | MPU6050（GY-521） | I2C `0x68` | SDA=GPIO8，SCL=GPIO9 |
 | PPG | MAX30102 | I2C `0x57` | 同上 |
-| 温度 | TMP117 | I2C `0x48` | 同上 |
+| 温度 | TMP117（GY-117 模块） | I2C `0x48` | **SDA=GPIO11，SCL=GPIO12**（SPLCD 座，软件 I2C） |
 | 触摸 | FT6236（文档）/ GT9xxx（实物屏） | I2C `0x38` / `0x14`、`0x5D` | INT=17，RST=18 |
 | 显示 | 4.3" 800×480 | 文档按 SPI；实物套装为 RGB | SCK=12，MOSI=11，CS=10，DC=14，RST=15，BL=16 |
 | 按键 | 6×6 轻触 | GPIO 输入 | GPIO4，10 kΩ 上拉，100 nF |
@@ -578,7 +578,7 @@ ctest --preset host-debug --output-on-failure
 | 项目 | 方法 | 通过标准 |
 | --- | --- | --- |
 | 电源 | 万用表 | 3.25–3.35 V，纹波 < 50 mV |
-| I2C | `i2c-tools` 扫描 | 0x38/0x48/0x57/0x68 全部出现 |
+| I2C | 串口日志扫描 | 触摸总线出现 `0x14/0x5D`、`0x68`；体温软件 I2C 出现 `0x48` |
 | 显示 | 点屏程序 | 纯色/彩条无花屏 |
 | 触摸 | 五点校准 | 误差 ≤ 2 mm |
 | 计步 | 100 步 × 5 组 | 误差 ≤ 3% |
@@ -597,7 +597,7 @@ ctest --preset host-debug --output-on-failure
 | `CMake Error: could not find generator Ninja` | `pip install ninja` 或改用 `-G "MinGW Makefiles"` |
 | 串口打不开 / `Permission denied` | 关掉其他监视器，换 USB 口，检查 CH340 驱动 |
 | 屏幕白屏 | 先量 3.3 V 与 BL，再查 CS/DC/RST 与 SPI 模式 |
-| I2C 扫不到 | 量上拉、确认 AD0/ADD0、换杜邦线 |
+| I2C 扫不到 | 量上拉、确认 AD0/ADD0、换杜邦线；TMP117 是软件 I2C，先看日志有没有 `软件 I2C 就绪：SDA=11 SCL=12` |
 | CLion 头文件标红 | 重新 Load CMake Project；确认 `TASK_HOST=ON` |
 | 主机测试乱码 | 终端改 UTF-8；源码本身是 UTF-8 |
 

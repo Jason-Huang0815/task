@@ -4,7 +4,7 @@
 
 #include "common/temp_scale.h"
 #include "driver/sensor.h"
-#include "hal/i2c_bus.h"
+#include "hal/i2c_link.h"
 
 namespace hb {
 
@@ -55,7 +55,7 @@ public:
     static constexpr Average kDefaultAverage = Average::X8;
     static constexpr Conversion kDefaultConversion = Conversion::Ms15_5;
 
-    explicit Tmp117(I2CBus& bus, uint8_t addr = 0x48);
+    explicit Tmp117(I2cLink& bus, uint8_t addr = 0x48);
 
     /// 完整初始化；失败时日志会指出断在哪一步。
     bool begin() override;
@@ -86,7 +86,7 @@ private:
     bool writeReg16(uint8_t reg, uint16_t value);
     bool waitEepromIdle();
 
-    I2CBus& m_bus;
+    I2cLink& m_bus;
     uint8_t m_addr;
     uint16_t m_deviceId = 0;
     uint16_t m_config = 0;  // 当前配置寄存器可读写位（bit[11:0]）

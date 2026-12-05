@@ -34,13 +34,20 @@
 
 | 总线 | 引脚 | 连接对象 |
 | --- | --- | --- |
-| I2C0（板载） | SDA=GPIO41，SCL=GPIO42 | XL9555 / 24C02 / AP3216C 等板载器件，**没有引出到排针** |
-| I2C1（外接传感器 + 触摸） | **SCL=GPIO38，SDA=GPIO39** | GT9xxx 触摸、MPU6050、TMP117 共用 |
+| I2C0（硬件，板载） | SDA=GPIO41，SCL=GPIO42 | XL9555 / 24C02 / AP3216C 等板载器件，**没有引出到排针** |
+| I2C1（硬件，触摸 + IMU） | **SCL=GPIO38，SDA=GPIO39** | GT9xxx 触摸、MPU6050 共用 |
+| 软件 I2C（外接 TMP117） | **SDA=GPIO11，SCL=GPIO12** | 从 SPLCD 座（2.4 寸 SPI 屏口）引出，GPIO 位翻转 |
 | 板载 LED | GPIO1 | — |
 
-外接传感器一律并到 **38/39** 这条总线上：`main/bringup_i2c.cpp` 通过 `hb_bsp_i2c1_bus()`
-复用触摸驱动已经建好的那条总线，不再另开第二条。
-地址：TMP117 `0x48`（ADD0 接地）、MPU6050 `0x68`（AD0 接地）、GT9xxx `0x14/0x5D`。
+ESP32-S3 只有 2 个 I2C 控制器，上面两条硬件总线已经占满，**开不出第三条**：
+- MPU6050 通过 `main/bringup_i2c.cpp` 的 `hb_bsp_i2c1_bus()` 复用触摸驱动建好的总线；
+- 体温传感器 TMP117 则挂在 **IO11/IO12 的软件 I2C** 上（`hb_hal/src/soft_i2c.cpp`），
+  独占一条链路，既不抢触摸总线，也不用从 RGB 屏的 FPC 座飞线。
+
+地址：TMP117 `0x48`（本模块无 ADD0 脚）、MPU6050 `0x68`（AD0 接地）、GT9xxx `0x14/0x5D`。
+
+> ⚠️ **TMP117 接的是 SPLCD 座**（丝印 `RST/DC/SDA/CS/3V3/SCL`）上的 `SDA`(IO11) 与 `SCL`(IO12)，
+> 接好之后**不要再往这个座插 2.4 寸 SPI 屏**，两者会抢同一对脚。
 
 > ⚠️ **不要照 P1 排针上的 IO6/IO7 接传感器**：那两个脚在本固件里是 RGB 屏的数据线
 > B7/B6（`components/hb_bsp/RGBLCD/rgblcd.h`），插着屏就不能给传感器用。

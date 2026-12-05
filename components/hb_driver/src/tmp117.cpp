@@ -55,7 +55,7 @@ const char* averageText(uint16_t config) {
 
 }  // namespace
 
-Tmp117::Tmp117(I2CBus& bus, uint8_t addr) : m_bus(bus), m_addr(addr) {}
+Tmp117::Tmp117(I2cLink& bus, uint8_t addr) : m_bus(bus), m_addr(addr) {}
 
 bool Tmp117::readReg16(uint8_t reg, uint16_t& value) {
     uint8_t buffer[2] = {};

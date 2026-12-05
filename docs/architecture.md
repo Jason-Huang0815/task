@@ -10,7 +10,7 @@
 ```mermaid
 flowchart BT
     common["hb_common<br/>DTO · Event · Settings · 接口"]
-    hal["hb_hal<br/>I2CBus · SpiBus · Gpio · Ledc"]
+    hal["hb_hal<br/>I2CBus · SoftI2c · SpiBus · Gpio · Ledc"]
     driver["hb_driver<br/>MPU6050 · MAX30102 · TMP117"]
     service["hb_service<br/>Step · Sedentary · Vital · Record"]
     ui["hb_ui<br/>theme · fonts · widgets"]
@@ -35,7 +35,7 @@ flowchart BT
 | 组件 | 放什么 | 不放什么 |
 | --- | --- | --- |
 | `hb_common` | `ImuFrame`、`PpgSample`、`MinuteRecord`、`Event`、`Settings`、`IClock`、`IRecordStore` | 任何 `esp_*`、`lv_*` |
-| `hb_hal` | I2C 总线单例、SPI、GPIO、PWM、NVS 封装 | 器件寄存器、业务判断 |
+| `hb_hal` | I2C 硬件总线单例、软件 I2C 位翻转、SPI、GPIO、PWM、NVS 封装 | 器件寄存器、业务判断 |
 | `hb_driver` | 具体器件的初始化、量纲转换、FIFO 读取 | LVGL、业务状态机 |
 | `hb_service` | 计步、久坐、PPG、记录、同步 | GPIO、`lv_*`、具体驱动类 |
 | `hb_ui` | 主题、字体、通用控件 | 业务逻辑 |

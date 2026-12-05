@@ -7,15 +7,17 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_err.h"
+#include "hal/i2c_link.h"
 
 namespace hb {
 
-/// 全局唯一的 I2C 总线（Meyers 单例）。
+/// 硬件 I2C 总线（Meyers 单例）。
 ///
-/// - 所有驱动共用一条总线，一次事务持锁；
+/// - 板载器件与触摸共用这条总线，一次事务持锁；
 /// - 每个从机地址惰性创建 device handle；
-/// - 读失败自动重试 3 次并记录地址与寄存器。
-class I2CBus {
+/// - 读失败自动重试 3 次并记录地址与寄存器；
+/// - 没有脚位可分硬件总线的外接器件走 `SoftI2c`，两者同为 `I2cLink`。
+class I2CBus : public I2cLink {
 public:
     static I2CBus& instance();
 
@@ -29,9 +31,9 @@ public:
     /// 避免同一组引脚被创建两次。重复调用返回 ESP_OK。
     esp_err_t attach(i2c_master_bus_handle_t bus, uint32_t hz = 400000);
 
-    bool read(uint8_t addr, uint8_t reg, uint8_t* buf, size_t len);
-    bool write(uint8_t addr, uint8_t reg, uint8_t value);
-    bool writeBytes(uint8_t addr, uint8_t reg, const uint8_t* data, size_t len);
+    bool read(uint8_t addr, uint8_t reg, uint8_t* buf, size_t len) override;
+    bool write(uint8_t addr, uint8_t reg, uint8_t value) override;
+    bool writeBytes(uint8_t addr, uint8_t reg, const uint8_t* data, size_t len) override;
 
     /// 扫描 0x08–0x77，日志输出在线设备（自检用）。
     void scan() const;
