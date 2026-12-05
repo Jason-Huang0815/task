@@ -247,6 +247,10 @@ powershell -File tools/gen_font_subset.ps1 -CnFont "C:\Windows\Fonts\simhei.ttf"
 所以点按钮、点弹窗、点页点都是真实链路（`LV_EVENT_CLICKED` → 页面回调），
 不再靠按数字键模拟。窗口被放大/缩小时坐标依然对得上。
 
+按住左键横拖等同手指滑动：左滑下一页、右滑上一页（弹窗期间无效）。
+它走的是 LVGL 的 `LV_EVENT_GESTURE`，和烧到板子上的代码完全同一条链路，
+所以**新加滑动逻辑先在仿真里拖一遍，再去烧板**。
+
 ### 7.2 新增截图
 
 `scenarioPalette` 会额外产出 5 张配色截图（s7–s11），加上原来的 6 张，

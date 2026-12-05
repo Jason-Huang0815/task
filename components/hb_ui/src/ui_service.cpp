@@ -72,8 +72,12 @@ void UiService::start() {
 }
 
 void UiService::tick(uint32_t nowMs) {
-    // 1) 排空事件队列：键盘/告警/传感器事件都在这里进入界面层。
     ScopedLock guard(m_config.port);
+
+    // 0) 触摸滑动的 GESTURE 回调只挂一次；indev 可能晚于 begin() 创建（仿真就是）。
+    ensureGestureHook();
+
+    // 1) 排空事件队列：键盘/告警/传感器事件都在这里进入界面层。
     hb::Event event;
     while (m_queue.pop(event)) {
         handleEvent(event, nowMs);
@@ -422,6 +426,52 @@ void UiService::applyBrightness(int pct) {
     if (m_config.backlight != nullptr && m_config.backlight->setPct) {
         m_config.backlight->setPct(pct);
     }
+}
+
+// 触摸滑动切页。
+// LVGL 9 的 indev 在内部判定为手势后，把 LV_EVENT_GESTURE 同时发给 indev 和
+// 「按下对象的非冒泡祖先」（通常就是当前 screen）。所以挂在 indev 上最省事：
+// 不依赖页面结构，也不用给六块 screen 各挂一遍回调。
+// 只改 NavModel，真正的切屏交给下一次 tick —— 在输入回调里 lv_screen_load
+// 会跟 LVGL 的输入处理打架（对象被删时尤其麻烦）。
+void UiService::ensureGestureHook() {
+    if (m_gestureHooked) {
+        return;
+    }
+    lv_indev_t* indev = lv_indev_get_next(nullptr);
+    while (indev != nullptr && lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
+        indev = lv_indev_get_next(indev);
+    }
+    if (indev == nullptr) {
+        return;  // 还没创建输入设备，下一 tick 再试
+    }
+    lv_indev_add_event_cb(indev, &UiService::onGestureEvent, LV_EVENT_GESTURE, this);
+    m_gestureHooked = true;
+}
+
+void UiService::onGestureEvent(lv_event_t* event) {
+    UiService* self = static_cast<UiService*>(lv_event_get_user_data(event));
+    if (self == nullptr || self->m_dialogVisible) {
+        return;  // 弹窗期间禁止切页
+    }
+    lv_indev_t* indev = lv_indev_active();
+    if (indev == nullptr) {
+        return;
+    }
+
+    switch (lv_indev_get_gesture_dir(indev)) {
+        case LV_DIR_LEFT:
+            self->m_nav.next();  // 左滑=下一页
+            break;
+        case LV_DIR_RIGHT:
+            self->m_nav.prev();  // 右滑=上一页
+            break;
+        default:
+            return;  // 竖滑不切页
+    }
+
+    // 手指可能还在屏上：等抬起再恢复处理，避免滑动收尾时把落点上的按钮误点一下。
+    lv_indev_wait_release(indev);
 }
 
 }  // namespace hb::ui
