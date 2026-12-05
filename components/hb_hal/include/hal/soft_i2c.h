@@ -24,6 +24,9 @@ public:
     /// 配置两条 GPIO 并释放总线（两者都置高）。
     esp_err_t begin(gpio_num_t sda, gpio_num_t scl, uint32_t hz = 100000);
 
+    /// 释放引脚（扫描候选脚位时用，避免下一组沿用上一组的配置）。
+    void end();
+
     bool read(uint8_t addr, uint8_t reg, uint8_t* buf, size_t len) override;
     bool write(uint8_t addr, uint8_t reg, uint8_t value) override;
     bool writeBytes(uint8_t addr, uint8_t reg, const uint8_t* data, size_t len) override;

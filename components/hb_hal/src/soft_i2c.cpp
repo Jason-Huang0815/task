@@ -54,6 +54,17 @@ esp_err_t SoftI2c::begin(gpio_num_t sda, gpio_num_t scl, uint32_t hz) {
 
 void SoftI2c::delayHalf() const { esp_rom_delay_us(m_halfUs); }
 
+void SoftI2c::end() {
+    if (!m_ready) {
+        return;
+    }
+    gpio_reset_pin(m_sda);
+    gpio_reset_pin(m_scl);
+    m_sda = GPIO_NUM_NC;
+    m_scl = GPIO_NUM_NC;
+    m_ready = false;
+}
+
 void SoftI2c::start() {
     gpio_set_level(m_sda, 1);
     gpio_set_level(m_scl, 1);

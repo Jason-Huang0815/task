@@ -2,20 +2,22 @@
  * @file    temp_sample.cpp
  * @brief   温度传感器 TMP117 的采样任务：5 Hz 采样，界面约 1 s 刷新一次。
  *
- * 接线（当前实物）：
- *   TMP117 VDD → SPLCD 座的 3V3      TMP117 GND → GND（板边 / 摄像头排针的 GND）
- *   TMP117 SCL → SPLCD 座的 SCL（GPIO12）
- *   TMP117 SDA → SPLCD 座的 SDA（GPIO11）
+ * 接线（脚位自动识别，见下）：
+ *   TMP117 VDD → 3V3          TMP117 GND → GND
+ *   TMP117 SCL → 候选脚之一    TMP117 SDA → 另一个候选脚
  *   ALT 悬空；这块 GY-117 没有 ADD0 脚，地址固定 0x48
  *
- * 为什么是"软件 I2C + 11/12"，而不是并到触摸的 38/39：
+ * 候选脚位 = 本固件没占用、ESP32-S3 上可自由使用的脚：
+ *   IO0 / IO2 / IO11 / IO12 / IO13 / IO40
+ * 开机时任务把这几对脚两两组合探测 0x48，找到就用那一对（SDA/SCL 接反也能纠正），
+ * 日志会打印最终选中的两个脚号。已排除：屏 3~18/21/45~48、触摸 38/39、
+ * 八线 PSRAM 33~37、串口 43/44、USB 19/20、板载 I2C0 41/42、LED 1。
+ *
+ * 为什么是"软件 I2C"而不是硬件总线：
  *   - ESP32-S3 只有 2 个 I2C 控制器：I2C_NUM_0 = GPIO41/42（XL9555 等板载器件，
- *     `xl9555_init()` 时建好），I2C_NUM_1 = GPIO38/39（GT9xxx 触摸），
- *     **开不出第三条硬件总线**；
- *   - 38/39 没有引到任何排针上，P1 排针里除 IO13 外全被 RGB 屏数据线占用；
- *   - 2.4 寸 SPI 屏座（丝印 SPLCD：RST/DC/SDA/CS/3V3/SCL）上的 SDA/SCL 就是
- *     IO11/IO12，RGB 方案下完全空闲，座子上还有 3V3，四根线可一次插完。
- *   TMP117 每 124 ms 才更新一次数据、每次只读 2 字节，GPIO 位翻转完全够用。
+ *     `xl9555_init()` 时建好），I2C_NUM_1 = GPIO38/39（GT9xxx 触摸），**第三条开不出来**；
+ *   - 38/39 也没引到排针，P1 排针上除 IO13 外全是 RGB 屏数据线。
+ *   TMP117 每 124 ms 才更新一次、每次只读 2 字节，GPIO 位翻转完全够用。
  *
  * ★ 不要怎么办 ★
  *   - 别接 P1 的 IO6/IO7（本固件里是 RGB 屏的 B7/B6）；样例工程 38_tmp117 用
@@ -48,15 +50,18 @@ const char* kTag = "temp";
 
 constexpr uint8_t kAddr = 0x48; /* 本模块无 ADD0 脚，固定 0x48 */
 
-/* SPLCD 座（2.4 寸 SPI 屏接口）上的两根：SDA 丝印对应 MOSI/GPIO11，
-   SCL 丝印对应 SCK/GPIO12。这两个脚在 RGB 屏方案下是空闲的。 */
-constexpr gpio_num_t kSdaGpio = GPIO_NUM_11;
-constexpr gpio_num_t kSclGpio = GPIO_NUM_12;
+/* 候选脚位：本固件没有占用、ESP32-S3 上可自由使用的脚。
+   已排除：屏 3~18 / 21 / 45~48、触摸 38/39、八线 PSRAM 33~37、串口 43/44、
+   USB 19/20、板载 I2C0 41/42、板载 LED 1。
+   现场接线只要落在这几个脚里的任意两个上，开机扫描就会把这一对找出来
+   （SDA/SCL 接反也能自动纠正）。 */
+constexpr gpio_num_t kCandidates[] = {GPIO_NUM_0,  GPIO_NUM_2,  GPIO_NUM_11,
+                                      GPIO_NUM_12, GPIO_NUM_13, GPIO_NUM_40};
 constexpr uint32_t kBusHz = 100000; /* 100 kHz：一次两字节读约 0.5 ms */
 
 constexpr uint32_t kStartDelayMs = 3000; /* 等原生 USB 重新枚举、板级初始化完成 */
 constexpr uint32_t kPeriodMs = 200;      /* 5 Hz 采样，服务层 5 点平均约 1 s */
-constexpr uint32_t kRetryMs = 2000;      /* 初始化失败的重试间隔 */
+constexpr uint32_t kRetryMs = 2000;      /* 扫描失败的重试间隔 */
 constexpr int64_t kLogEveryMs = 5000;    /* 正常运行时的日志节流 */
 
 /* 界面线程只读这两个原子量，绝不碰 I2C */
@@ -67,26 +72,48 @@ std::atomic<bool> g_valid{false};
 hb::SoftI2c g_bus;
 hb::TempService g_service;
 
+/// 在候选脚位里两两组合探测 0x48，找到就把它留给 g_bus 用。
+bool selectBus() {
+    int tried = 0;
+    for (gpio_num_t sda : kCandidates) {
+        for (gpio_num_t scl : kCandidates) {
+            if (sda == scl) {
+                continue;
+            }
+            ++tried;
+            if (g_bus.begin(sda, scl, kBusHz) != ESP_OK) {
+                continue;
+            }
+            if (g_bus.probe(kAddr)) {
+                ESP_LOGI(kTag, "自动识别到 TMP117(0x%02X)：SDA=%d SCL=%d（第 %d 组）", kAddr,
+                         static_cast<int>(sda), static_cast<int>(scl), tried);
+                return true;
+            }
+            g_bus.end();
+        }
+    }
+    ESP_LOGW(kTag, "候选脚位里没有应答：共试了 %d 组（0/2/11/12/13/40 两两组合）", tried);
+    return false;
+}
+
 void printWiringHint() {
-    ESP_LOGE(kTag, "TMP117(0x%02X) 初始化失败，%u ms 后重试。先查：", kAddr,
+    ESP_LOGE(kTag, "没找到 TMP117(0x%02X)，%u ms 后重试。先查：", kAddr,
              static_cast<unsigned>(kRetryMs));
     ESP_LOGE(kTag, "  1) VDD 是否接 3.3V（不要接 5V），GND 是否与板子共地；");
-    ESP_LOGE(kTag, "  2) SCL 是否接 SPLCD 座的 SCL 脚（GPIO12），"
-                   "SDA 是否接 SDA 脚（GPIO11），两根别反；");
-    ESP_LOGE(kTag, "  3) SPLCD 座是否是 2.4 寸屏的座子（丝印 RST/DC/SDA/CS/3V3/SCL），"
-                   "不要插着 SPI 屏；");
+    ESP_LOGE(kTag, "  2) SDA/SCL 是否接在候选脚上：IO0 / IO2 / IO11 / IO12 / IO13 / IO40；");
+    ESP_LOGE(kTag, "     （屏占 3~18/21/45~48，触摸占 38/39，PSRAM 占 33~37，"
+                   "串口 43/44，USB 19/20，这些不要接）");
+    ESP_LOGE(kTag, "  3) 两根线接反也没关系，扫描会自己试过来；");
     ESP_LOGE(kTag, "  4) 模块蓝线=SCL、白线=SDA、红线=VDD、黑线=GND、黄线(ALT)悬空；");
-    ESP_LOGE(kTag, "  5) 上下拉：模块背面有 4 颗 4R7，接上 3V3 后 SDA/SCL 静态应为约 3.3V。");
+    ESP_LOGE(kTag, "  5) 接上 3V3 后，模块上的 SDA/SCL 对 GND 应约 3.3V（板载 4R7 上拉）。");
 }
 
 void sampleTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(kStartDelayMs));
 
-    /* 现场插线不用重烧固件：初始化失败就一直重试 */
-    while (g_bus.begin(kSdaGpio, kSclGpio, kBusHz) != ESP_OK) {
-        ESP_LOGE(kTag, "软件 I2C 初始化失败（SDA=%d SCL=%d），%u ms 后重试",
-                 static_cast<int>(kSdaGpio), static_cast<int>(kSclGpio),
-                 static_cast<unsigned>(kRetryMs));
+    /* 现场换线不用重烧固件：扫不到就一直重扫 */
+    while (!selectBus()) {
+        printWiringHint();
         vTaskDelay(pdMS_TO_TICKS(kRetryMs));
     }
 
@@ -102,7 +129,7 @@ void sampleTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(50));
 
     ESP_LOGI(kTag, "开始采样：地址 0x%02X（SDA=%d SCL=%d 软件 I2C），%u ms 一次，界面约 1 s 刷新",
-             kAddr, static_cast<int>(kSdaGpio), static_cast<int>(kSclGpio),
+             kAddr, static_cast<int>(g_bus.sda()), static_cast<int>(g_bus.scl()),
              static_cast<unsigned>(kPeriodMs));
 
     TickType_t lastWake = xTaskGetTickCount();
