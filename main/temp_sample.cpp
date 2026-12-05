@@ -50,13 +50,15 @@ const char* kTag = "temp";
 
 constexpr uint8_t kAddr = 0x48; /* 本模块无 ADD0 脚，固定 0x48 */
 
-/* 候选脚位：本固件没有占用、ESP32-S3 上可自由使用的脚。
-   已排除：屏 3~18 / 21 / 45~48、触摸 38/39、八线 PSRAM 33~37、串口 43/44、
-   USB 19/20、板载 I2C0 41/42、板载 LED 1。
+/* 候选脚位：本固件没有占用、可自由使用的脚。
+   已排除：屏 3~18 / 21 / 45~48、八线 PSRAM 33~37、串口 43/44、
+   触摸 38/39、板载 I2C0 41/42、板载 LED 1。
+   IO19/IO20 是原生 USB 的 D-/D+：本工程烧录和日志都走 CH340(UART0)，
+   且 sdkconfig 已关闭 USB-Serial-JTAG 副控制台，所以它们可以当普通 GPIO。
    现场接线只要落在这几个脚里的任意两个上，开机扫描就会把这一对找出来
    （SDA/SCL 接反也能自动纠正）。 */
-constexpr gpio_num_t kCandidates[] = {GPIO_NUM_0,  GPIO_NUM_2,  GPIO_NUM_11,
-                                      GPIO_NUM_12, GPIO_NUM_13, GPIO_NUM_40};
+constexpr gpio_num_t kCandidates[] = {GPIO_NUM_0,  GPIO_NUM_2,  GPIO_NUM_11, GPIO_NUM_12,
+                                      GPIO_NUM_13, GPIO_NUM_19, GPIO_NUM_20, GPIO_NUM_40};
 constexpr uint32_t kBusHz = 100000; /* 100 kHz：一次两字节读约 0.5 ms */
 
 constexpr uint32_t kStartDelayMs = 3000; /* 等原生 USB 重新枚举、板级初始化完成 */
