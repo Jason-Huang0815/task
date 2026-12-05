@@ -30,9 +30,9 @@ namespace {
 
 const char* kTag = "bringup";
 
-/* ---- 接线定义（要换脚只改这两行）---- */
-constexpr gpio_num_t kSda = GPIO_NUM_38;
-constexpr gpio_num_t kScl = GPIO_NUM_39;
+/* ---- 接线定义 ----
+ * 传感器挂在触摸那组引脚上（38/39），实际方向是 SDA=39、SCL=38；
+ * 板级驱动（gt9xxx）已经建好这条总线，这里直接复用，不能再建第二条。 */
 constexpr uint8_t kAddr = 0x68;
 
 /* ---- MPU6050 关键寄存器 ---- */
@@ -41,21 +41,19 @@ constexpr uint8_t kRegAccelXoutH = 0x3B;  /* 0x3B~0x48 共 14 字节 */
 
 }  // namespace
 
+/* bsp_glue.c：返回触摸总线句柄（I2C1, 38/39） */
+extern "C" void* hb_bsp_i2c1_bus(void);
+
 /// 供 app_main 调用的一次性自检入口。
 extern "C" void hb_bringup_i2c_mpu() {
-    /* 原生 USB 口在芯片复位后会重新枚举，开机最初约 1 秒的日志会丢。
-     * 这里先等 2 秒，等电脑重新认到串口，再开始打印自检结果。 */
-    vTaskDelay(pdMS_TO_TICKS(2000));
-
     ESP_LOGI(kTag, "======== I2C / MPU6050 自检开始 ========");
-    ESP_LOGI(kTag, "接线: SDA=GPIO%d  SCL=GPIO%d  地址=0x%02X", static_cast<int>(kSda),
-             static_cast<int>(kScl), kAddr);
+    ESP_LOGI(kTag, "总线: 复用触摸总线 I2C1 (SCL=GPIO38 SDA=GPIO39)  地址=0x%02X", kAddr);
 
-    /* ---------- 第 1 步：初始化总线 ---------- */
+    /* ---------- 第 1 步：挂到已有的触摸总线上 ---------- */
     auto& bus = hb::I2CBus::instance();
-    esp_err_t err = bus.begin(kSda, kScl, 400000);
+    esp_err_t err = bus.attach(static_cast<i2c_master_bus_handle_t>(hb_bsp_i2c1_bus()), 400000);
     if (err != ESP_OK) {
-        ESP_LOGE(kTag, "总线初始化失败: %s", esp_err_to_name(err));
+        ESP_LOGE(kTag, "绑定总线失败: %s", esp_err_to_name(err));
         return;
     }
 
@@ -71,8 +69,8 @@ extern "C" void hb_bringup_i2c_mpu() {
     }
     if (who == 0x68) {
         ESP_LOGI(kTag, "WHO_AM_I(0x75) = 0x%02X  ✔ 正品 MPU6050", who);
-    } else if (who == 0x70 || who == 0x98) {
-        ESP_LOGW(kTag, "WHO_AM_I = 0x%02X —— 是 MPU6500 类兼容芯片（驱动目前只认 0x68）", who);
+    } else if (who == 0x70 || who == 0x74 || who == 0x98) {
+        ESP_LOGW(kTag, "WHO_AM_I = 0x%02X —— MPU6500 类兼容芯片（驱动按白名单接受）", who);
     } else {
         ESP_LOGW(kTag, "WHO_AM_I = 0x%02X 不在预期内", who);
     }
