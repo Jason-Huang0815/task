@@ -119,8 +119,8 @@ bool savePng(const char* path, const uint8_t* argb, int width, int height) {
         return false;
     }
     const size_t written = std::fwrite(png.data(), 1, png.size(), file);
-    std::fclose(file);
-    return written == png.size();
+    const int closeResult = std::fclose(file);
+    return written == png.size() && closeResult == 0;
 }
 
 }  // namespace sim

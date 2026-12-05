@@ -6,8 +6,7 @@
 // hb_ui 的公共类型在 hb::ui 里；应用层用短别名，写页面代码更省字符。
 namespace ui = hb::ui;
 
-// 设置页：六行 752×56 —— 亮度 / 阈值 / 震动 / 抬腕 / 主题配色 / 立即同步。
-// ± 按钮 56×48，改动立刻回显并回调；持久化（NVS）由角色 F 接。
+// 设置页：两列参数、六套可直接选择的主题，以及同步动作。
 
 namespace app {
 
@@ -30,9 +29,8 @@ private:
         kThreshold = 1,
         kVibration = 2,
         kWrist = 3,
-        kPalette = 4,
-        kSync = 5,
-        kRowCount = 6,
+        kSync = 4,
+        kRowCount = 5,
     };
 
     static void onTapped(lv_event_t* event);
@@ -47,6 +45,7 @@ private:
     lv_obj_t* m_value[kRowCount] = {nullptr};
     lv_obj_t* m_minus[kRowCount] = {nullptr};
     lv_obj_t* m_plus[kRowCount] = {nullptr};
+    lv_obj_t* m_theme[static_cast<int>(ui::PaletteId::Count)] = {nullptr};
 };
 
 }  // namespace app

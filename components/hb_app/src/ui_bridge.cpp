@@ -31,13 +31,9 @@ int clampInt(int value, int low, int high) {
     return value;
 }
 
-int64_t nowUs() {
 #if defined(ESP_PLATFORM)
-    return esp_timer_get_time();
-#else
-    return static_cast<int64_t>(std::time(nullptr)) * 1000000;
+int64_t nowUs() { return esp_timer_get_time(); }
 #endif
-}
 
 ui::SitPhase sitPhaseOf(hb::SitState state) {
     switch (state) {
@@ -178,18 +174,18 @@ ui::UiCallbacks UiBridge::makeCallbacks() {
 
     callbacks.standUp = [this]() {
         // 先更新服务再发事件：服务在非提醒态直接返回，重复调用是幂等的。
-        m_sedentary.onUserStandUp(nowUs());
+        m_sedentary.onUserStandUp(m_actionNowUs);
         publish(hb::EventType::UserStandUp, 0);
         m_ui.dismissAlert();
     };
     callbacks.snooze = [this]() {
-        m_sedentary.onSnooze(nowUs());
+        m_sedentary.onSnooze(m_actionNowUs);
         publish(hb::EventType::Snooze, 0);
         m_ui.dismissAlert();
     };
     callbacks.syncNow = [this]() {
-        // 本层不持有待同步记录：没有积压时同步是幂等的，直接就是"已同步"。
-        m_syncState = 2;
+        // 3 表示同步服务尚未接入。由集成层通过 setSyncState 回填真实结果。
+        m_syncState = 3;
     };
     callbacks.setBrightness = [this](int value) {
         m_settings.brightness = clampInt(value, 1, 100);
@@ -208,6 +204,7 @@ ui::UiCallbacks UiBridge::makeCallbacks() {
         // 换肤只动界面层：UiService 自己重建六页与状态栏，业务层无感知。
         m_ui.applyPalette(ui::nextPalette(ui::currentPaletteId()));
     };
+    callbacks.selectPalette = [this](ui::PaletteId id) { m_ui.applyPalette(id); };
     callbacks.fallSos = [this]() {
         // 求助通道：与长按 SOS 手势沿用同一个事件，alert 字段标记来源。
         publish(hb::EventType::KeyVeryLong, 0, hb::AlertKind::Fall);

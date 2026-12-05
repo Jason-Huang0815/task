@@ -82,8 +82,16 @@ public:
 
     /// 推进一拍：UiBridge::tick(nowMs)。
     void step();
-    /// 时钟前进 ms 毫秒，然后推进一拍。
+    /// 同步推进业务时钟与 LVGL，再渲染。长时间按小步推进，保证动画/倒计时正常运行。
     void advance(uint32_t ms);
+    /// 让过渡动画自然到达最终帧（同样推进业务时钟）。
+    void settle();
+    /// 1–6 的数字键直达目标页；0/7 等非法序号忽略。
+    void requestNumber(int number);
+    /// 跳过长时间系统挂起，保持两个时钟一致。
+    void skipTime(uint32_t ms);
+    /// 交互仿真：步数注入（含里程、热量和七日记录）。
+    void addSteps(uint16_t count);
 
     /// 注入一条事件（按键/告警等），随后需 step() 才会被处理。
     void publish(hb::EventType type, int32_t value = 0,
@@ -98,10 +106,12 @@ public:
     std::string labels() const;
     bool hasText(const char* needle) const;
 
-    /// 找到“里面含有这段文字”的可点对象并发送 LV_EVENT_CLICKED。
+    /// 指针状态由 Win32 输入和场景回归共用，通过 LVGL 命中测试。
+    void pointer(int x, int y, bool down);
+    void cancelPointer();
     bool click(const char* text);
 
-    /// 把当前帧渲染出来存成 PNG；成功返回 true。
+    /// 原样导出最近一次渲染到窗口用帧缓冲的画面；成功返回 true。
     bool capture(const std::string& name);
 
     ::app::UiBridge& bridge() { return m_bridge; }
@@ -129,10 +139,13 @@ private:
     ::app::UiBridge m_bridge;
 
     lv_display_t* m_display = nullptr;
+    lv_indev_t* m_pointer = nullptr;
+    lv_indev_data_t m_pointerState{};
     uint8_t* m_buffer = nullptr;
     bool m_ownsDisplay = true;
     hb::ui::Port m_port;
     hb::ui::BacklightPort m_backlightPort;
+    uint16_t m_stepBonus = 0;
     bool m_hasOverride = false;
     hb::ui::Model m_override;
     std::vector<int> m_subIds;

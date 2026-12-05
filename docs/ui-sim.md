@@ -1,149 +1,93 @@
-# 界面仿真：不烧板子也能看 UI、跑功能
+# 手环界面 v8 Windows 仿真
 
-本目录把 `components/hb_ui` 和 `components/hb_app`（界面部分）编成两个 Windows 程序：
+`ui_sim.exe` 提供 Win32 交互窗口，`ui_sim_tests.exe` 在离屏显示器上运行场景。两者共用 `sim::Fixture`，编译同一套 `UiService`、页面、`UiBridge` 和业务服务。夹具提供 800×480 的 LVGL 显示器、指针输入、虚拟时钟与背光调用探针。
 
-| 程序 | 干什么 |
-| --- | --- |
-| `ui_sim_tests.exe` | 自动跑 10 个场景、38 条断言，截图存 PNG。给 CI 和答辩用。 |
-| `ui_sim.exe` | 打开一个真窗口，键位模拟按键和告警，肉眼调界面。给自己用。 |
+## 1. 构建和运行
 
-两者共用同一份界面代码，跟固件里跑的完全是同一套 `UiService`/`Screen`/`UiBridge`。
-仿真只替换了两样东西：**显示驱动**（用内存帧缓冲代替 RGB 屏）和 **时间源**（可控时钟代替 `esp_timer`）。
-
----
-
-## 1. 依赖
-
-| 项目 | 要求 | 说明 |
-| --- | --- | --- |
-| Windows | 10/11 x64 | 只用 Win32 + GDI，不需要 SDL2 |
-| Visual Studio | 2022（含 C++ 桌面开发） | 生成器 `Visual Studio 17 2022` |
-| CMake | ≥ 3.20 | VS 自带或独立安装均可 |
-| LVGL 源码 | 9.2.x | 见下方说明 |
-
-**LVGL 源码从哪来**：仓库里不存 LVGL。跑过一次固件构建后，`managed_components/lvgl__lvgl/`
-就会存在，仿真默认用它：
+需要 Windows x64、Visual Studio 2022（C++ 桌面开发）、CMake 3.20+ 和 LVGL 9.2.x 源码。窗口使用 Win32/GDI，无需 SDL2。在仓库根目录执行：
 
 ```powershell
-# 在仓库根目录先构建一次固件，managed_components 就有了
-idf.py build
+# 配置、编译并运行离屏场景
+powershell -ExecutionPolicy Bypass -File sim/build.ps1
+
+# 构建并打开交互窗口。省略 -SkipTests 则先跑离屏场景
+powershell -ExecutionPolicy Bypass -File sim/build.ps1 -Gui -SkipTests
 ```
 
-如果暂时不想装 ESP-IDF，也可以手动放一份：
+脚本默认构建 `Release`，优先使用 `sim/third_party/lvgl`，缺失时尝试从 `managed_components/lvgl__lvgl` 准备本地副本。也可以单独准备 LVGL 并手动构建：
 
 ```powershell
 git clone --branch v9.2.2 --depth 1 https://github.com/lvgl/lvgl.git sim/third_party/lvgl
-cmake -S sim -B sim/build -DLVGL_ROOT=sim/third_party/lvgl
-```
-
-`sim/CMakeLists.txt` 找不到 LVGL 时会直接报错并打印这两条命令，不会静默生成一个空工程。
-
----
-
-## 2. 三条命令
-
-### 2.0 一键构建（推荐）
-
-不用记命令，两条就够：
-
-```powershell
-# 配置 + 编译 + 跑 10 个场景（约 3-8 分钟，首次会编 LVGL）
-powershell -ExecutionPolicy Bypass -File sim/build.ps1
-
-# 直接打开交互窗口（按键 1-6/L/V/A/F/S，Esc 退出）
-powershell -ExecutionPolicy Bypass -File sim/build.ps1 -Gui
-```
-
-在 VS Code 里按 `Ctrl+Shift+B`，选 **sim: 构建 + 跑场景测试**（任务定义在 `.vscode/tasks.json`，同列表里还有 **sim: 打开交互窗口**）。
-`sim/build.ps1` 会自己找 LVGL：优先用 `sim/third_party/lvgl`，没有就从 `managed_components/lvgl__lvgl` 复制一份精简副本进去，所以**只要之前成功跑过一次 `idf.py build`，仿真就不需要再管 LVGL**。
-
-下面 2.1 起的命令是它内部做的事，方便你排查或手动执行。
-
-在**仓库根目录**执行：
-
-```powershell
-# ① 配置（首次或改过 lv_conf.h 后）
 cmake -S sim -B sim/build -G "Visual Studio 17 2022" -A x64
-
-# ② 构建（-m:8 很重要，LVGL 有 300 多个 C 文件）
 cmake --build sim/build --config Release -j 8
-
-# ③ 跑自动测试（离屏，不开窗口）
-sim/build/bin/Release/ui_sim_tests.exe
+$env:SIM_OUT_DIR = "sim/out"
+.\sim\build\bin\Release\ui_sim_tests.exe
+.\sim\build\bin\Release\ui_sim.exe 3
 ```
 
-通过时的输出：
+直接配置 CMake 时，可用 `-DLVGL_ROOT=<LVGL 源码绝对路径>` 指定源码，否则依次查找上述本地目录和 `managed_components/lvgl__lvgl`。离屏程序以退出码 `0` 表示断言全通过，`1` 表示断言失败，`2` 表示夹具初始化失败。
 
-```
---- 38 checks, 0 failed ---
-ALL UI SIM TESTS PASSED (10 cases, 0 failed)
-截图目录: sim/out
-```
+## 2. 交互操作
 
-截图默认写到 `sim/out/`，可以用环境变量改：
+| 输入 | 行为 |
+| --- | --- |
+| `1`–`6`（含数字小键盘） | 调用 `requestPage()` 直达表盘、运动、心率血氧、体温、久坐、设置。弹窗锁定期间不切页 |
+| `L` | 注入 `KeyLong`，切换仿真背光状态 |
+| `V` | 注入 `KeyVeryLong`，导航未锁定时回表盘 |
+| `A` | 注入久坐提醒（45 分钟），倒计时 60 秒 |
+| `F` | 注入跌倒弹窗，倒计时 15 秒 |
+| `S` | 累加 100 步的仿真增量，步数、里程、热量和本周最后一格随快照更新 |
+| `Esc` | 退出 |
 
-```powershell
-$env:SIM_OUT_DIR = "sim/out/$(Get-Date -Format yyyyMMdd-HHmm)"
-```
+交互程序可带一个 `0`–`5` 的初始页参数（上例 `3` 为体温页）。窗口标题与运行中的数字键使用 `1`–`6`。业务事件 `KeyShort` 仍按六页顺序循环，离屏场景另有覆盖。鼠标位置从窗口客户区缩放到 800×480，经 LVGL 命中实际按钮和弹窗。底部页点只显示当前导航位置。
 
-### 打开交互窗口
+在「设置 → 主题配色」点击对应按钮，可直接选深夜青、莫兰迪暮色、赛博紫、森林墨、暖沙、奶娃。当前主题名与选中按钮同步变化，奶娃表盘有小青蛙。按钮先提交请求，等 `tick()` 确认过渡结束且没有可见弹窗后，再重建页面并保留当前页。普通切页淡入目标时长为 260 ms，页点和弹窗动效常量为 220 ms。详见 [UI API](ui-api.md#12-配色与动效)。
 
-```powershell
-sim/build/bin/Release/ui_sim.exe
-```
+## 3. 仿真时钟和截图
 
-窗口标题会显示当前的背光和页号，例如
-`角色 E · 界面仿真（800×480） 背光 80% 当前页 0`。
+业务 `UiBridge::tick(nowMs, ...)` 与 LVGL 的 `lv_tick_set_cb` 读取同一个 `sim::Clock`。交互窗口用 `steady_clock` 计算经过时间，遇到超过 1 秒的间隔时用 `skipTime()` 跳进。表盘的实时时间源仍是 `std::time(nullptr)`。需要固定表盘时间时，在注入的 `Model` 中指定 `epochSec`。
 
----
+| 夹具方法 | 行为 |
+| --- | --- |
+| `step()` | 用当前时刻处理业务、跑 LVGL 定时器并刷新，不推进虚拟时间 |
+| `advance(ms)` | 按不超过 16 ms 的小步同时推进两套逻辑，最后刷新 |
+| `skipTime(ms)` | 一次跳进两个时钟，再执行 `step()` |
+| `settle()` | 执行 `step()` 后推进 640 ms，让常规过渡到达最终帧。这段时间也计入告警倒计时 |
+| `setModel(model)` / `clearModelOverride()` | 持续注入整帧快照，清除后恢复服务快照。注入期间 `stepBonus` 不叠加到注入值 |
+| `capture(name)` | 将最近一次渲染后的帧缓冲写入 PNG。不会推进时间、跑动画或主动刷新 |
 
-## 3. 键位
+Win32 窗口用 `StretchDIBits` 绘制同一块 800×480 ARGB8888 缓冲区，PNG 也从该缓冲区编码。需要最终帧时先 `settle()` 再 `capture()`，场景辅助函数 `captureFinal()` 就按这个顺序执行。若直接调用 `capture()`，输出会保留当下的动画帧。
 
-| 按键 | 模拟的事件 | 界面上应该看到 |
+使用 `sim/build.ps1` 时截图目录默认为仓库内的 `sim/out`，可传 `-OutDir`。直接运行测试程序时，默认目录是当前工作目录下的 `out`，可设置 `SIM_OUT_DIR`。
+
+## 4. 离屏场景覆盖
+
+以下是 `sim/src/sim_scenarios.cpp` 中 12 个场景的检查项与预定文件名。
+
+| 场景 | 检查项 | PNG 文件 |
 | --- | --- | --- |
-| `1` – `6` | `KeyShort` | 依次切到表盘 / 运动 / 心率 / 体温 / 久坐 / 设置 |
-| `L` | `KeyLong` | 背光在 0% 和用户设定值之间切换（只调背光，不熄 LVGL） |
-| `V` | `KeyVeryLong` | 回表盘 |
-| `A` | `Alert{Sedentary, 45}` | 久坐提醒弹窗，导航被锁 |
-| `F` | `Alert{Fall}` | 跌倒确认弹窗，15 s 倒计时 |
-| `S` | 步数 +100 | 表盘步数跳变 |
-| `Esc` | 退出 | — |
+| `Boot` | 开机表盘和电量 | `s1_boot_watch.png` |
+| `Paging` | `KeyShort` 循环经过六页后回表盘 | `s12_sport.png` 至 `s16_settings.png` |
+| `Keys` | 长按背光开关、超长按回表盘 | — |
+| `SedentaryAlert` | 久坐触发弹窗并锁定导航 | `s2_sedentary_alert.png` |
+| `StandUp`、`Snooze` | 按实际按钮后关闭弹窗、解锁导航 | — |
+| `FallTimeout` | 跌倒弹窗文案及 15 秒解锁边界 | `s3_fall_alert.png` |
+| `ModelRender` | 渲染注入步数及未启用的心率页 | `s4_watch_steps.png`、`s5_heart_disabled.png` |
+| `EventStorm` | 事件入队溢出计数、导航状态合法 | — |
+| `Palette` | 直接换肤、延迟处理、六套主题的表盘 | `s7_palette_midnight.png` 至 `s11_palette_sand.png`、`s17_palette_naiwa.png` |
+| `Fonts` | 当前设置页中使用 CJK 字体的标签字形 | `s6_font_panel.png` |
+| `Fixture` | 数字键直达和非法数字、模态锁、时钟同步、仿真步数和背光、PNG 与缓冲区像素一致 | `s18_same_frame.png` |
 
-弹窗期间按 `1`–`6` 不会切页，这是设计要求（弹窗未处理不许切页）。
+逐页截图中，`s1_boot_watch.png` 是表盘，`s12_sport.png` 至 `s16_settings.png` 依次是运动、心率血氧、体温、久坐、设置。`Fixture` 场景还检查截图前后时钟和缓冲区保持原值，并比较 PNG 与缓冲区的 RGB 像素。
 
----
+## 5. 中文字库
 
-## 4. 自动测试的 11 个场景
-
-| 场景 | 断言要点 | 截图 |
-| --- | --- | --- |
-| `boot` | 表盘显示时间（含 `:`）、状态栏有电量 | `s1_boot_watch.png` |
-| `paging` | 连按 6 次 `KeyShort` 依次经过六页并回到表盘 | — |
-| `keys` | `KeyLong` 关背光再开；`KeyVeryLong` 回表盘 | — |
-| `sedentaryAlert` | 久坐到阈值后弹窗出现、导航锁死、期间不切页 | `s2_sedentary_alert.png` |
-| `standUp` | 点“已起身”后弹窗关闭、导航解锁 | — |
-| `snooze` | 点“稍后 10 分钟”后弹窗关闭、计时重来 | — |
-| `fallTimeout` | 跌倒弹窗有“我没事/立即求助”，15 s 后自动关闭并解锁 | `s3_fall_alert.png` |
-| `modelRender` | 注入步数 1234 后表盘出现 `1234`；心率页显示“未启用” | `s4_watch_steps.png`、`s5_heart_disabled.png` |
-| `eventStorm` | 连发 40 条事件，`droppedEvents()` 增长但页面状态仍合法 | — |
-| `fonts` | 遍历界面上出现的每个汉字，在当前字体里都能找到字形 | `s6_font_panel.png` |
-
-`fonts` 场景是真正在查字形，不是查字符串：它把标签里的 UTF-8 拆成码点，
-逐个 `lv_font_get_glyph_dsc()`。缺一个就报 `missing glyph: 汉`，直接告诉你少哪个字。
-
----
-
-## 5. 中文字体
-
-### 5.1 为什么要有这一步
-
-LVGL 只认编进固件的点阵字库。自带字库只有 ASCII，中文全是方框。
-完整 CJK 字库有 1 MB 以上，而 Flash 给字库的预算是 200 KB 左右，所以只取界面真正用到的字。
-
-### 5.2 生成
+改动界面文案后，先在 `tools/font_symbols.txt` 补足字符，再重新生成字库和配置 CMake。生成脚本读取显式字符表，中文默认用 Windows 等线 `Deng.ttf`，数字默认用 `bahnschrift.ttf`，可用 `-CnFont` 和 `-NumFont` 更换单体字体。`-ChineseOnly` 只重生成中文字体。
 
 ```powershell
+npm install -g lv_font_conv@1.5.3
 powershell -ExecutionPolicy Bypass -File tools/gen_font_subset.ps1
+python tools/check_font_glyphs.py
 ```
 
 需要 Node 和 `lv_font_conv`：
@@ -270,6 +214,6 @@ powershell -File tools/gen_font_subset.ps1 -CnFont "C:\Windows\Fonts\simhei.ttf"
 键位不变：`1`–`6` 切页、`L` 长按（背光）、`V` 超长按（回表盘）、`A` 久坐提醒、
 `F` 跌倒弹窗、`S` 步数 +100、`Esc` 退出；鼠标可直接点按钮。
 
-**截图里的中文必须是真字**：字库用 `tools/gen_font_subset.ps1` 从源码里自动扫字符
-（`tools/font_symbols.txt` 现约 800 字），换过文案后重跑脚本、重新 configure 即可。
+## 6. 验证范围
 
+仿真覆盖主机上的页面绘制、导航、触发与关闭弹窗、事件分发和截图。触控面板校准、GPIO/PWM 背光、RGB 时序、板上帧率和内存占用、实际传感器数据链路需由相应的整机验证覆盖。

@@ -80,10 +80,9 @@ lv_obj_t* makeButton(lv_obj_t* parent, int x, int y, int w, int h, const char* t
     lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
 
     // 默认深色字配亮底；深色底按钮由调用方传 textColor = Ink::Text。
-    lv_obj_t* label = makeLabel(button, text, bodyFont(), textColor, 0, (h - kBodyPx) / 2);
+    lv_obj_t* label = makeLabel(button, text, bodyFont(), textColor, 0, 0);
     if (label != nullptr) {
-        lv_obj_set_width(label, w);
-        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(label, LV_ALIGN_CENTER, 0, 0);
     }
     return button;
 }
@@ -128,15 +127,15 @@ lv_obj_t* makeArc(lv_obj_t* parent, int x, int y, int size, int thickness, Ink c
     lv_obj_set_size(arc, size, size);
     lv_obj_set_pos(arc, x, y);
     lv_obj_set_style_bg_opa(arc, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_arc_width(arc, thickness, 0);    // 前景弧
-    lv_obj_set_style_arc_color(arc, lv_color_hex(ink(color)), 0);
+    lv_obj_set_style_arc_width(arc, thickness, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(ink(color)), LV_PART_INDICATOR);
     lv_obj_set_style_arc_width(arc, thickness, LV_PART_MAIN);
     lv_obj_set_style_arc_color(arc, lv_color_hex(ink(trackColor)), LV_PART_MAIN);
     lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);  // 去掉可拖拽圆点
     lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
 
     lv_arc_set_bg_angles(arc, 0, 360);  // 整圈细环，进度从 12 点顺时针填充
-    lv_arc_set_rotation(arc, 0);
+    lv_arc_set_rotation(arc, 270);
     lv_arc_set_range(arc, 0, 100);
     lv_arc_set_value(arc, 0);
     return arc;

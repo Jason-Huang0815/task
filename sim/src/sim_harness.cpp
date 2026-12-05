@@ -8,6 +8,9 @@
 namespace sim {
 namespace {
 
+uint32_t g_simTickMs = 0;
+uint32_t simTickCallback() { return g_simTickMs; }
+
 void flushCb(lv_display_t* disp, const lv_area_t* /*area*/, uint8_t* /*px*/) {
     // 全屏刷新模式：LVGL 直接画进 m_buffer，这里只需要“报告完成”。
     lv_display_flush_ready(disp);
@@ -103,6 +106,8 @@ Fixture::Fixture() : Fixture(nullptr) {}
 Fixture::Fixture(lv_display_t* external)
     : m_settings(), m_bus(), m_steps(m_bus, m_settings), m_sedentary(m_bus, m_settings),
       m_bridge(m_bus, m_steps, m_sedentary, m_settings) {
+    g_simTickMs = m_clock.nowMs();
+    lv_tick_set_cb(simTickCallback);
     if (external != nullptr) {
         // 窗口模式：display 由 lv_windows_create_display 创建，刷新交给 lv_timer_handler
         m_display = external;
@@ -139,6 +144,16 @@ Fixture::Fixture(lv_display_t* external)
     m_backlight.lastPct = m_settings.brightness;
     m_backlight.lastPower = true;
 
+    m_pointer = lv_indev_create();
+    if (!m_pointer) return;
+    lv_indev_set_type(m_pointer, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_display(m_pointer, m_display);
+    lv_indev_set_user_data(m_pointer, &m_pointerState);
+    lv_indev_set_read_cb(m_pointer, [](lv_indev_t* indev, lv_indev_data_t* data) {
+        const auto& state = *static_cast<lv_indev_data_t*>(lv_indev_get_user_data(indev));
+        data->point = state.point;
+        data->state = state.state;
+    });
     m_ok = m_bridge.begin(lv_screen_active(), m_port, m_backlightPort);
     // 真机上 AppController 订阅 EventBus 后把事件转给界面；仿真里由夹具代劳。
     // EventBus 按类型订阅，没有通配，所以这里把界面关心的事件都挂上。
@@ -153,7 +168,7 @@ Fixture::Fixture(lv_display_t* external)
             m_bridge.onEvent(event);
         }));
     }
-    pump();
+    if (m_ok) step();
 }
 
 Fixture::~Fixture() {
@@ -161,30 +176,51 @@ Fixture::~Fixture() {
         m_bus.unsubscribe(id);
     }
     m_subIds.clear();
+    if (m_pointer) lv_indev_delete(m_pointer);
+    if (m_ownsDisplay && m_display) lv_display_delete(m_display);
     std::free(m_buffer);
     m_buffer = nullptr;
 }
 
 void Fixture::pump() {
-    m_bridge.tick(m_clock.nowMs());
-    if (m_hasOverride) {
-        // UiBridge::tick 内部会用自己的 buildModel() 覆盖模型，所以注入要放在它之后，
-        // 再驱动一次 UiService::tick（时间 +1 s 保证跨过刷新阈值），页面才会重画。
-        m_bridge.ui().setModel(m_override);
-        m_bridge.ui().tick(m_clock.nowMs() + 1000u);
-    }
+    m_bridge.tick(m_clock.nowMs(), m_hasOverride ? &m_override : nullptr, m_stepBonus);
 }
 
 void Fixture::step() {
     pump();
+    lv_timer_handler();
     if (m_ownsDisplay) {
-        lv_refr_now(m_display);  // 离屏模式：每拍重新渲染一帧，截图才能看到最新内容
+        lv_refr_now(m_display);
     }
 }
 
 void Fixture::advance(uint32_t ms) {
+    while (ms != 0) {
+        const uint32_t delta = ms > 16 ? 16 : ms;
+        m_clock.advance(delta);
+        g_simTickMs = m_clock.nowMs();
+        pump();
+        lv_timer_handler();
+        ms -= delta;
+    }
+    if (m_ownsDisplay) lv_refr_now(m_display);
+}
+
+void Fixture::skipTime(uint32_t ms) {
     m_clock.advance(ms);
+    g_simTickMs = m_clock.nowMs();
     step();
+}
+
+void Fixture::settle() {
+    step();
+    advance(640);
+}
+
+void Fixture::requestNumber(int number) {
+    if (number >= 1 && number <= hb::ui::kPageCount) {
+        m_bridge.ui().requestPage(hb::ui::NavModel::at(number - 1));
+    }
 }
 
 void Fixture::publish(hb::EventType type, int32_t value, hb::AlertKind alert) {
@@ -193,6 +229,12 @@ void Fixture::publish(hb::EventType type, int32_t value, hb::AlertKind alert) {
     event.value = value;
     event.alert = alert;
     m_bus.publish(event);
+}
+
+void Fixture::addSteps(uint16_t count) {
+    const uint32_t total = static_cast<uint32_t>(m_stepBonus) + count;
+    m_stepBonus = static_cast<uint16_t>(total > UINT16_MAX ? UINT16_MAX : total);
+    step();
 }
 
 void Fixture::clearModelOverride() {
@@ -217,6 +259,17 @@ bool Fixture::hasText(const char* needle) const {
     return all.find(needle) != std::string::npos;
 }
 
+void Fixture::pointer(int x, int y, bool down) {
+    m_pointerState.point = {x, y};
+    m_pointerState.state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    lv_indev_read(m_pointer);
+}
+
+void Fixture::cancelPointer() {
+    m_pointerState.state = LV_INDEV_STATE_RELEASED;
+    lv_indev_reset(m_pointer, nullptr);
+}
+
 bool Fixture::click(const char* text) {
     lv_obj_t* target = findClickable(lv_screen_active(), text);
     if (target == nullptr) {
@@ -225,70 +278,22 @@ bool Fixture::click(const char* text) {
     if (target == nullptr) {
         return false;
     }
-    lv_obj_send_event(target, LV_EVENT_CLICKED, nullptr);
+    lv_obj_update_layout(target);
+    lv_area_t rect{};
+    lv_obj_get_coords(target, &rect);
+    const int x = (rect.x1 + rect.x2) / 2;
+    const int y = (rect.y1 + rect.y2) / 2;
+    pointer(x, y, true);
+    pointer(x, y, false);
     step();
     return true;
 }
 
 bool Fixture::capture(const std::string& name) {
-    // 截图前把 LVGL 的动画时间推完（180 ms 淡入），否则会拍到"半张旧屏 + 半张新屏"。
-    // 跑到所有动画结束（数字滚动 420 ms、弹窗弹入 220 ms 都比 20 帧长），最多 60 帧。
-    for (int i = 0; i < 40; ++i) {
-        lv_tick_inc(16);
-        lv_timer_handler();
-    }
-    // lv_tick_inc 驱动不出 LVGL 的屏幕淡入（离屏模式下动画进度按 handler 次数推进），
-    // 截图前直接把"上一屏"收掉，否则会拍到两张屏叠加的半透明画面。
-    lv_obj_t* prevScr = lv_display_get_screen_prev(m_display);
-    if (prevScr != nullptr) {
-        lv_obj_add_flag(prevScr, LV_OBJ_FLAG_HIDDEN);
-    }
-    // 无论有没有上一屏，都把当前屏强制摆正，再整体重绘一次，
-    // 否则会拍到动画中间态（透明屏 = 全黑）。
-    lv_obj_t* actScr = lv_display_get_screen_active(m_display);
-    if (actScr != nullptr) {
-        lv_obj_remove_flag(actScr, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_opa(actScr, LV_OPA_COVER, 0);
-        lv_obj_set_x(actScr, 0);
-    }
-    lv_refr_now(m_display);
-    if (std::getenv("SIM_DEBUG") != nullptr) {
-        std::printf("[debug] tick=%u\n", static_cast<unsigned>(lv_tick_get()));
-        lv_obj_t* act = lv_display_get_screen_active(m_display);
-        lv_obj_t* prev = lv_display_get_screen_prev(m_display);
-        lv_obj_t* dbgAct = lv_display_get_screen_active(m_display);
-        std::printf("[debug] %s children=%d x=%d y=%d w=%d\n", name.c_str(),
-                    dbgAct ? static_cast<int>(lv_obj_get_child_count(dbgAct)) : -1,
-                    dbgAct ? static_cast<int>(lv_obj_get_x(dbgAct)) : -1,
-                    dbgAct ? static_cast<int>(lv_obj_get_y(dbgAct)) : -1,
-                    dbgAct ? static_cast<int>(lv_obj_get_width(dbgAct)) : -1);
-        std::printf("[debug] %s act=%p prev=%p act_opa=%d prev_hidden=%d\n", name.c_str(),
-                    static_cast<void*>(act), static_cast<void*>(prev),
-                    static_cast<int>(lv_obj_get_style_opa(act, LV_PART_MAIN)),
-                    (prev != nullptr && lv_obj_has_flag(prev, LV_OBJ_FLAG_HIDDEN)) ? 1 : 0);
-    }
-    if (m_buffer == nullptr) {
-        return false;
-    }
+    if (!m_buffer) return false;
     const std::string dir = outputDir();
-    if (!ensureDir(dir)) {
-        return false;
-    }
-    lv_obj_invalidate(lv_display_get_screen_active(m_display));
-    lv_refr_now(m_display);
+    if (!ensureDir(dir)) return false;
     const std::string path = dir + "/" + name + ".png";
-#if LV_USE_SNAPSHOT
-    // 直接从活动屏抓快照，绕开"刷新区域为空"导致读到旧缓冲/全黑的问题。
-    lv_draw_buf_t* shot = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_ARGB8888);
-    if (shot != nullptr && shot->data != nullptr) {
-        const bool ok = savePng(path.c_str(), shot->data, static_cast<int>(shot->header.w),
-                                static_cast<int>(shot->header.h));
-        lv_draw_buf_destroy(shot);
-        if (ok) {
-            return true;
-        }
-    }
-#endif
     return savePng(path.c_str(), m_buffer, kWidth, kHeight);
 }
 

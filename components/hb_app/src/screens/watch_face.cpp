@@ -19,6 +19,50 @@ constexpr int kRailX = 488;
 constexpr int kRightX = 520;
 constexpr int kRightW = 256;
 constexpr int kGoalTrackW = 320;
+constexpr int kGoalLabelY = 380;
+constexpr int kGoalTrackY = 408;
+
+// 原创几何插画：圆眼、微笑、腮红与池塘。不依赖图片解码或额外素材。
+void paintFrog(lv_obj_t* parent) {
+    constexpr int panelX = 280;
+    constexpr int panelY = 246;
+    constexpr int panelW = 168;
+    constexpr int panelH = 116;
+    static_assert(panelX + panelW < kRailX && panelY + panelH < kGoalLabelY);
+    lv_obj_t* panel = ui::makeCard(parent, panelX, panelY, panelW, panelH);
+    if (panel == nullptr) {
+        return;
+    }
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(panel, lv_color_hex(0xEEF0CF), 0);
+    struct Shape {
+        int x, y, w, h;
+        uint32_t color;
+    };
+    constexpr uint32_t leaf = 0x83AC67;
+    constexpr uint32_t face = 0xA5C877;
+    constexpr uint32_t pupil = 0x253323;
+    constexpr uint32_t cream = 0xFFF9E7;
+    constexpr uint32_t blush = 0xE79889;
+    const Shape shapes[] = {
+        {12, 91, 142, 15, 0xD3E5B3}, {29, 96, 108, 4, 0xBCD5A0}, // 池塘倒影
+        {55, 69, 56, 31, leaf}, {37, 82, 30, 15, leaf}, {99, 82, 30, 15, leaf}, // 身体和脚
+        {45, 21, 33, 34, face}, {88, 21, 33, 34, face}, {35, 35, 96, 48, face}, // 头和眼突
+        {51, 26, 24, 24, cream}, {91, 26, 24, 24, cream},
+        {59, 32, 11, 13, pupil}, {95, 32, 11, 13, pupil},
+        {61, 33, 4, 4, cream}, {97, 33, 4, 4, cream},
+        {47, 54, 15, 8, blush}, {104, 54, 15, 8, blush},
+        {73, 52, 20, 10, pupil}, {70, 48, 26, 8, face}, // 嘴角向上的弧
+        {20, 43, 8, 8, 0xD9AD55}, {137, 25, 6, 6, 0xD9AD55},
+    };
+    for (const Shape& s : shapes) {
+        lv_obj_t* shape = ui::makeBar(panel, s.x, s.y, s.w, s.h, ui::Ink::Sport);
+        if (shape != nullptr) {
+            lv_obj_set_style_bg_color(shape, lv_color_hex(s.color), 0);
+            lv_obj_clear_flag(shape, LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+}
 
 int percentOf(uint32_t value, uint32_t total) {
     if (total == 0) {
@@ -37,9 +81,12 @@ void WatchFace::onCreate(lv_obj_t* parent) {
     m_date = ui::makeValue(parent, ui::bodyFont(), ui::Ink::Text, 48, 248);
     m_weekday = ui::makeValue(parent, ui::textFont(), ui::Ink::Muted, 48, 280);
 
-    m_goalText = ui::makeValue(parent, ui::textFont(), ui::Ink::Muted, 48, 344);
-    ui::makeBar(parent, 48, 372, kGoalTrackW, 4, ui::Ink::CardBorder);
-    m_goalFill = ui::makeBar(parent, 48, 372, 0, 4, ui::Ink::Sport);
+    if (ui::currentPaletteId() == ui::PaletteId::Naiwa) {
+        paintFrog(parent);
+    }
+    m_goalText = ui::makeValue(parent, ui::textFont(), ui::Ink::Muted, 48, kGoalLabelY);
+    ui::makeBar(parent, 48, kGoalTrackY, kGoalTrackW, 4, ui::Ink::CardBorder);
+    m_goalFill = ui::makeBar(parent, 48, kGoalTrackY, 0, 4, ui::Ink::Sport);
 
     ui::makeBar(parent, kRailX, 64, 1, 360, ui::Ink::CardBorder);
 
@@ -98,7 +145,8 @@ void WatchFace::refresh(const ui::Model& model) {
     ui::setText(m_goalText, goal);
     if (m_goalFill != nullptr) {
         const int width = (kGoalTrackW * percent) / 100;
-        lv_obj_set_width(m_goalFill, width < 6 ? 6 : width);
+        ui::setVisible(m_goalFill, width > 0);
+        lv_obj_set_width(m_goalFill, width);
     }
 }
 

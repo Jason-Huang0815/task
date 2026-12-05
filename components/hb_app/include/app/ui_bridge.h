@@ -70,6 +70,7 @@ private:
     app::SettingsScreen m_settingsPage;
 
     uint8_t m_syncState = 0;
+    int64_t m_actionNowUs = 0;
     uint32_t m_lastTickMs = 0;
     uint32_t m_activeMs = 0;
     uint16_t m_activeMin = 0;

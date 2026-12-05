@@ -123,7 +123,9 @@ void SedentaryScreen::refresh(const ui::Model& model) {
     }
     ui::setText(m_hint, line);
     ui::setArcPercent(m_arc, percent);
-    lv_obj_set_style_arc_color(m_arc, lv_color_hex(ui::ink(arcColor)), LV_PART_INDICATOR);
+    if (m_arc != nullptr) {
+        lv_obj_set_style_arc_color(m_arc, lv_color_hex(ui::ink(arcColor)), LV_PART_INDICATOR);
+    }
     std::snprintf(line, sizeof(line), "%d%%", percent);
     ui::setText(m_arcValue, line);
 }

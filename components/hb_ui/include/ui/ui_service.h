@@ -40,6 +40,7 @@ struct UiCallbacks {
     std::function<void()> fallSos;
     /// 设置页"主题配色"行：切到下一套预设（界面自己重建，不回写业务层）。
     std::function<void()> nextPalette;
+    std::function<void(PaletteId)> selectPalette;
 };
 
 class UiService {
@@ -62,6 +63,7 @@ public:
     void postEvent(const hb::Event& event);
     void setCallbacks(const UiCallbacks& callbacks);
 
+    bool requestPage(PageId id);
     NavModel& nav() { return m_nav; }
     uint32_t droppedEvents() const { return m_queue.dropped(); }
     lv_obj_t* dialogLayer() const { return m_dialogLayer; }
@@ -69,10 +71,11 @@ public:
     /// 关闭业务弹窗并解锁导航；页面按钮、弹窗按钮、倒计时结束都走这里。
     void dismissAlert();
 
-    /// 切换配色：重建全部页面与状态栏，当前页淡入。弹窗期间返回 false。
+    /// 在 UI 上下文提交换肤请求，稍后由 tick 应用。弹窗期间返回 false。
     bool applyPalette(PaletteId id);
 
 private:
+    void updatePalette();
     void handleEvent(const hb::Event& event, uint32_t nowMs);
     void openAlert(hb::AlertKind kind, int value, uint32_t nowMs);
     void showPage(PageId id, bool animate);
@@ -107,6 +110,7 @@ private:
     lv_obj_t* m_dotPill = nullptr;  // 页点滑块：跟随当前页弹簧滑动
     lv_obj_t* m_dialogLayer = nullptr;
 
+    PaletteId m_pendingPalette = PaletteId::Count;
     bool m_started = false;
     bool m_gestureHooked = false;
     bool m_dialogVisible = false;

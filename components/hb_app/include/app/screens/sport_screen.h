@@ -22,8 +22,8 @@ public:
 
 private:
     static constexpr int kDayCount = 7;
-    static constexpr int kBarMaxH = 84;
-    static constexpr int kBarBaselineY = 412;
+    static constexpr int kBarMaxH = 72;
+    static constexpr int kBarBaselineY = 420;
 
     void layoutBars(const ui::Model& model);
 

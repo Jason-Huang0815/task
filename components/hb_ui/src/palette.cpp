@@ -3,7 +3,7 @@
 namespace hb::ui {
 namespace {
 
-// 五套预设：每套只给 8 个颜色 + 2 个辅助色，页面只认 Ink 令牌。
+// 六套预设：每套只给 8 个颜色 + 2 个辅助色，页面只认 Ink 令牌。
 // 取色原则：低饱和背景、单一强调色、文字与背景对比度 ≥ 7:1（浅色盘 ≥ 10:1）。
 const Palette kPalettes[] = {
     // 深夜青：冷灰底 + 青绿强调，最稳的默认盘
@@ -18,10 +18,14 @@ const Palette kPalettes[] = {
     // 森林墨：墨绿底 + 薄荷绿，安静
     {"森林墨", true, 0x08120E, 0x0F1D17, 0x1C3026, 0xE7F2EA, 0x7F9C8D, 0x5AC8A0, 0xDC6F6B,
      0xD8B76A, 0x08120E, 0x1C3026, 165},
-    // 暖沙：唯一浅色盘，纸张感
+    // 暖沙：纸张感浅色盘
     {"暖沙", false, 0xF3EEE5, 0xFFFFFF, 0xE0D4C2, 0x211D16, 0x7A6C5A, 0xA05F2C, 0xAF3A45,
      0x87630F, 0xFFFFFF, 0xE8DECD, 120},
+    // 奶娃：奶油底配苔绿，指标分别用苔绿、莓红、焦糖棕
+    {"奶娃", false, 0xFFF5DE, 0xFFFCF2, 0xDDD2A9, 0x253323, 0x555E42, 0x356442, 0xA43D54,
+     0x875518, 0xFFFFFF, 0xDBE0BD, 120},
 };
+static_assert(sizeof(kPalettes) / sizeof(kPalettes[0]) == static_cast<int>(PaletteId::Count));
 
 PaletteId g_current = PaletteId::Midnight;
 
@@ -77,7 +81,7 @@ uint32_t ink(Ink token) {
         case Ink::Track:
             return p.track;
         case Ink::Mask:
-            return p.bg;
+            return 0x000000;
     }
     return p.text;
 }

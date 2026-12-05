@@ -6,6 +6,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <vector>
 #include <string>
 
 #include "sim_harness.h"
@@ -15,6 +18,11 @@
 namespace {
 
 using hb::ui::PageId;
+
+bool captureFinal(sim::Fixture& fixture, const std::string& name) {
+    fixture.settle();
+    return fixture.capture(name);
+}
 
 void toHome(sim::Fixture& fixture) {
     fixture.ui().dismissAlert();
@@ -41,7 +49,7 @@ void scenarioBoot(sim::Fixture& fixture, sim::Checks& checks) {
     toHome(fixture);
     checks.expect(fixture.nav().current() == PageId::Watch, "启动后停在表盘页");
     checks.expect(fixture.hasText(":"), "状态栏显示了 HH:MM");
-    checks.expect(fixture.capture("s1_boot_watch"), "截图 s1_boot_watch.png 已写出");
+    checks.expect(captureFinal(fixture, "s1_boot_watch"), "截图 s1_boot_watch.png 已写出");
 }
 
 // 2. 短按依次切六页，最后回到表盘
@@ -68,7 +76,7 @@ void scenarioPaging(sim::Fixture& fixture, sim::Checks& checks) {
         fixture.step();
         char buffer[32];
         std::snprintf(buffer, sizeof(buffer), "%s", names[i]);
-        checks.expect(fixture.capture(buffer), "截图写出");
+        checks.expect(captureFinal(fixture, buffer), "截图写出");
     }
     toHome(fixture);
 }
@@ -119,12 +127,13 @@ void scenarioSedentaryAlert(sim::Fixture& fixture, sim::Checks& checks) {
     fixture.publish(hb::EventType::KeyShort);
     fixture.step();
     checks.expect(fixture.nav().current() == before, "弹窗期间短按不切页");
-    checks.expect(fixture.capture("s2_sedentary_alert"), "截图 s2_sedentary_alert.png 已写出");
+    checks.expect(captureFinal(fixture, "s2_sedentary_alert"), "截图 s2_sedentary_alert.png 已写出");
 }
 
 // 5. 点“已起身”：弹窗关闭、导航解锁
 void scenarioStandUp(sim::Fixture& fixture, sim::Checks& checks) {
     checks.expect(fixture.hasText("已起身"), "弹窗上有“已起身”按钮");
+    fixture.settle();
     const bool clicked = fixture.click("已起身");
     checks.expect(clicked, "点到了“已起身”");
     checks.expect(countChildren(fixture.ui().dialogLayer()) == 0, "点“已起身”后弹窗关闭");
@@ -137,6 +146,7 @@ void scenarioSnooze(sim::Fixture& fixture, sim::Checks& checks) {
     fixture.publish(hb::EventType::Alert, 45, hb::AlertKind::Sedentary);
     fixture.step();
     checks.expect(countChildren(fixture.ui().dialogLayer()) > 0, "注入 Alert 后弹窗出现");
+    fixture.settle();
     const bool clicked = fixture.click("稍后 10 分钟");
     checks.expect(clicked, "点到了“稍后 10 分钟”");
     checks.expect(countChildren(fixture.ui().dialogLayer()) == 0, "点“稍后”后弹窗关闭");
@@ -146,14 +156,27 @@ void scenarioSnooze(sim::Fixture& fixture, sim::Checks& checks) {
 // 7. 跌倒：15 s 倒计时结束后自动关闭，且不会自己触发求助
 void scenarioFallTimeout(sim::Fixture& fixture, sim::Checks& checks) {
     toHome(fixture);
+    fixture.publish(hb::EventType::Alert, 45, hb::AlertKind::Sedentary);
+    fixture.step();
+    fixture.advance(59999);
+    checks.expect(fixture.nav().locked(), "59.999 s 时久坐提醒仍打开");
+    fixture.advance(1);
+    checks.expect(!fixture.nav().locked(), "60.000 s 时久坐提醒自动关闭");
+    fixture.publish(hb::EventType::Alert, 45, hb::AlertKind::Sedentary);
+    fixture.step();
     fixture.publish(hb::EventType::Alert, 0, hb::AlertKind::Fall);
     fixture.step();
-    checks.expect(fixture.hasText("检测到跌倒"), "跌倒弹窗标题正确");
+    checks.expect(fixture.hasText("检测到跌倒"), "跌倒提醒覆盖久坐提醒");
+    fixture.publish(hb::EventType::Snooze);
+    fixture.step();
+    checks.expect(fixture.nav().locked(), "久坐稍后事件不能关闭跌倒提醒");
     checks.expect(fixture.hasText("立即求助"), "跌倒弹窗有“立即求助”");
-    checks.expect(fixture.capture("s3_fall_alert"), "截图 s3_fall_alert.png 已写出");
-
-    fixture.advance(16000);
-    checks.expect(countChildren(fixture.ui().dialogLayer()) == 0, "15 s 后跌倒弹窗自动关闭");
+    const uint32_t start = fixture.nowMs();
+    checks.expect(captureFinal(fixture, "s3_fall_alert"), "截图 s3_fall_alert.png 已写出");
+    fixture.advance(14999 - (fixture.nowMs() - start));
+    checks.expect(fixture.nav().locked(), "14.999 s 时跌倒弹窗仍打开");
+    fixture.advance(1);
+    checks.expect(!fixture.nav().locked(), "15.000 s 时跌倒弹窗自动关闭");
     checks.expect(!fixture.nav().locked(), "自动关闭后导航解锁");
 }
 
@@ -170,8 +193,8 @@ void scenarioModelRender(sim::Fixture& fixture, sim::Checks& checks) {
     // UiService 每秒才刷一次文案，推进 1 s 时钟让它真的重画
     fixture.advance(1000);
 
-    // 先截图：capture() 会把"数字滚动"这类动画跑完，再断言才能看到最终值
-    checks.expect(fixture.capture("s4_watch_steps"), "截图 s4_watch_steps.png 已写出");
+    // 让数字滚动自然结束，再截取最终帧并检查文案。
+    checks.expect(captureFinal(fixture, "s4_watch_steps"), "截图 s4_watch_steps.png 已写出");
     checks.expect(fixture.hasText("1234"), "表盘步数渲染为 1234");
 
     fixture.publish(hb::EventType::KeyShort);  // 运动
@@ -186,7 +209,7 @@ void scenarioModelRender(sim::Fixture& fixture, sim::Checks& checks) {
     fixture.step();
     fixture.step();
     fixture.step();
-    checks.expect(fixture.capture("s5_heart_disabled"), "截图 s5_heart_disabled.png 已写出");
+    checks.expect(captureFinal(fixture, "s5_heart_disabled"), "截图 s5_heart_disabled.png 已写出");
 }
 
 // 9. 事件风暴：队列满时丢最旧，不崩、不卡死
@@ -246,7 +269,7 @@ void scenarioFonts(sim::Fixture& fixture, sim::Checks& checks) {
     }
     checks.expect(checked > 0, "界面上确实有中文字符待检查");
     checks.expect(missing == 0, "界面中文全部有字形（缺失 " + std::to_string(missing) + " 个）");
-    checks.expect(fixture.capture("s6_font_panel"), "截图 s6_font_panel.png 已写出");
+    checks.expect(captureFinal(fixture, "s6_font_panel"), "截图 s6_font_panel.png 已写出");
     toHome(fixture);
 }
 
@@ -256,22 +279,22 @@ void scenarioPalette(sim::Fixture& fixture, sim::Checks& checks) {
     using hb::ui::PaletteId;
     toHome(fixture);
     const PaletteId order[] = {PaletteId::Midnight, PaletteId::Morandi, PaletteId::Cyber,
-                               PaletteId::Forest, PaletteId::Sand};
+                               PaletteId::Forest, PaletteId::Sand, PaletteId::Naiwa};
     const char* files[] = {"s7_palette_midnight", "s8_palette_morandi", "s9_palette_cyber",
-                           "s10_palette_forest", "s11_palette_sand"};
+                           "s10_palette_forest", "s11_palette_sand", "s17_palette_naiwa"};
     bool allApplied = true;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         if (hb::ui::currentPaletteId() != order[i]) {
             fixture.ui().applyPalette(order[i]);
             fixture.step();
         }
-        if (hb::ui::currentPaletteId() != order[i]) {
-            allApplied = false;
-        }
-        checks.expect(fixture.capture(files[i]),
+        checks.expect(captureFinal(fixture, files[i]),
                       std::string("截图 ") + files[i] + ".png 已写出");
+        allApplied &= hb::ui::currentPaletteId() == order[i];
     }
-    checks.expect(allApplied, "五套调色板都能切换成功");
+    checks.expect(allApplied, "六套调色板都能切换成功");
+    fixture.ui().applyPalette(PaletteId::Sand);
+    fixture.settle();
     if (!fixture.hasText("现在")) {
         std::printf("[debug] palette labels: %s\n", fixture.labels().c_str());
     }
@@ -284,6 +307,119 @@ void scenarioPalette(sim::Fixture& fixture, sim::Checks& checks) {
     fixture.ui().applyPalette(PaletteId::Midnight);
     fixture.step();
     checks.expect(hb::ui::currentPaletteId() == PaletteId::Midnight, "换肤可回到默认配色");
+    fixture.requestNumber(6);
+    fixture.settle();
+    checks.expect(fixture.click("奶娃"), "设置页可用指针点选奶娃");
+    fixture.settle();
+    checks.expect(hb::ui::currentPaletteId() == PaletteId::Naiwa &&
+                      fixture.nav().current() == PageId::Settings,
+                  "换肤保留设置页且实际应用奶娃配色");
+    checks.expect(captureFinal(fixture, "s19_naiwa_settings"), "已保存奶娃主题选择截图");
+    fixture.ui().applyPalette(PaletteId::Midnight);
+    fixture.settle();
+}
+
+// 编码器使用无压缩 deflate 块。还原扫描行，逐像素对照窗口使用的 BGRA 缓冲。
+bool pngMatchesFrame(const std::string& name, const uint8_t* frame) {
+    std::ifstream input(sim::outputDir() + "/" + name + ".png", std::ios::binary);
+    const std::vector<uint8_t> png{std::istreambuf_iterator<char>(input), {}};
+    const uint8_t signature[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    const auto be32 = [&png](size_t offset) {
+        return (uint32_t(png[offset]) << 24) | (uint32_t(png[offset + 1]) << 16) |
+               (uint32_t(png[offset + 2]) << 8) | png[offset + 3];
+    };
+    if (png.size() < 45 || std::memcmp(png.data(), signature, sizeof(signature)) != 0 ||
+        be32(8) != 13 || std::memcmp(png.data() + 12, "IHDR", 4) != 0 ||
+        be32(16) != sim::kWidth || be32(20) != sim::kHeight || png[24] != 8 || png[25] != 6 ||
+        std::memcmp(png.data() + 37, "IDAT", 4) != 0) return false;
+    const size_t compressed = be32(33);
+    if (compressed < 11 || compressed > png.size() - 45) return false;
+    const size_t end = 41 + compressed - 4;
+    std::vector<uint8_t> rows;
+    bool last = false;
+    size_t offset = 43;
+    while (!last && end - offset >= 5) {
+        const uint8_t kind = png[offset];
+        const size_t len = png[offset + 1] | (size_t(png[offset + 2]) << 8);
+        const size_t inv = png[offset + 3] | (size_t(png[offset + 4]) << 8);
+        offset += 5;
+        if (kind > 1 || (len ^ inv) != 0xffff || len > end - offset) return false;
+        last = kind == 1;
+        rows.insert(rows.end(), png.data() + offset, png.data() + offset + len);
+        offset += len;
+    }
+    if (!last || offset != end || rows.size() != size_t(sim::kHeight) * (1 + 4 * sim::kWidth))
+        return false;
+    size_t n = 0;
+    bool nonUniform = false;
+    for (int y = 0; y < sim::kHeight; ++y) {
+        if (rows[n++] != 0) return false;
+        for (int x = 0; x < sim::kWidth; ++x) {
+            const uint8_t* pixel = frame + 4 * (y * sim::kWidth + x);
+            if (rows[n++] != pixel[2] || rows[n++] != pixel[1] || rows[n++] != pixel[0] ||
+                rows[n++] != 255) return false;
+            nonUniform |= std::memcmp(pixel, frame, 3) != 0;
+        }
+    }
+    return nonUniform;
+}
+
+void scenarioFixture(sim::Fixture& fixture, sim::Checks& checks) {
+    const int order[] = {6, 2, 5, 1, 4, 3};
+    bool matched = true;
+    for (const int number : order) {
+        fixture.requestNumber(number);
+        fixture.step();
+        matched &= fixture.nav().index() == number - 1;
+    }
+    checks.expect(matched, "1–6 任意顺序直达对应页");
+    fixture.requestNumber(0);
+    fixture.requestNumber(7);
+    fixture.step();
+    checks.expect(fixture.nav().current() == PageId::Heart, "忽略越界数字");
+    fixture.settle();
+    checks.expect(lv_display_get_screen_prev(fixture.display()) == nullptr,
+                  "推进统一时钟后切页动画自然结束");
+
+    const auto sample = [&fixture](int x, int y) {
+        const auto* p = fixture.pixels() + 4 * (y * sim::kWidth + x);
+        return static_cast<uint32_t>(p[2]) << 16 | static_cast<uint32_t>(p[1]) << 8 | p[0];
+    };
+    const uint32_t outsideBefore = sample(35, 400);
+    const uint32_t insideBefore = sample(400, 250);
+    fixture.publish(hb::EventType::Alert, 0, hb::AlertKind::Fall);
+    fixture.step();
+    fixture.requestNumber(1);
+    fixture.settle();
+    checks.expect(fixture.nav().locked() && fixture.nav().current() == PageId::Heart,
+                  "告警锁定时数字键不能切页");
+    const uint32_t outsideAlert = sample(35, 400);
+    const uint32_t insideAlert = sample(400, 250);
+    checks.expect(outsideBefore != outsideAlert, "告警遮罩改变卡片外的页面像素");
+    checks.expect(insideBefore != insideAlert && insideAlert != outsideAlert,
+                  "告警卡片内部像素与遮罩区有区别");
+    const uint32_t time = fixture.nowMs();
+    const uint32_t tick = lv_tick_get();
+    const auto* pixels = fixture.pixels();
+    const std::vector<uint8_t> before(pixels, pixels + 4 * sim::kWidth * sim::kHeight);
+    const bool captured = fixture.capture("s18_same_frame");
+    checks.expect(captured && pngMatchesFrame("s18_same_frame", before.data()),
+                  "PNG 的每个 RGB 像素等于窗口帧缓冲，且画面非纯色");
+    checks.expect(time == fixture.nowMs() && tick == lv_tick_get() &&
+                      std::memcmp(pixels, before.data(), before.size()) == 0,
+                  "截图不会推进时钟或修改 framebuffer");
+    fixture.advance(1000);
+    checks.expect(fixture.nowMs() - time == 1000 && lv_tick_get() - tick == 1000,
+                  "业务与 LVGL 时钟同时推进 1000 ms");
+    toHome(fixture);
+    fixture.clearModelOverride();
+    fixture.addSteps(100);
+    fixture.settings().brightness = 42;
+    fixture.step();
+    const auto model = fixture.ui().snapshot();
+    checks.expect(model.steps == 100 && model.distanceM == 70 && model.kcal == 3 &&
+                      model.sevenDay[6] == 100 && model.brightness == 42,
+                  "模拟步数及派生数据更新，同时保留实时设置");
 }
 
 }  // namespace
@@ -309,9 +445,10 @@ int main() {
     scenarioEventStorm(fixture, checks);
     scenarioPalette(fixture, checks);
     scenarioFonts(fixture, checks);
+    scenarioFixture(fixture, checks);
 
     checks.dump("UI SIM");
-    const int cases = 11;
+    const int cases = 12;
     if (checks.failed() == 0) {
         std::printf("ALL UI SIM TESTS PASSED (%d cases, 0 failed)\n", cases);
         std::printf("截图目录: %s\n", sim::outputDir().c_str());

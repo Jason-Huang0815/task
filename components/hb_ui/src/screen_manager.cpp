@@ -12,10 +12,13 @@ void Screen::createScreen() {
     if (m_screen != nullptr) {
         return;
     }
-    m_screen = lv_obj_create(nullptr);
-    if (m_screen == nullptr) {
-        return;
+    if (auto* root = lv_obj_create(nullptr)) {
+        populateScreen(root);
     }
+}
+
+void Screen::populateScreen(lv_obj_t* root) {
+    m_screen = root;
     lv_obj_remove_style(m_screen, nullptr, 0);
     lv_obj_set_size(m_screen, kScreenWidth, kScreenHeight);
     lv_obj_set_style_bg_color(m_screen, lv_color_hex(ink(Ink::Bg)), 0);
@@ -78,12 +81,36 @@ void Screen::recreate() {
     createScreen();
 }
 
-void ScreenManager::recreateAll() {
+bool ScreenManager::recreateAll(PaletteId id) {
+    if (m_active < 0 || m_active >= kPageCount || !has(active())) {
+        return false;
+    }
+    lv_obj_t* replacement[kPageCount] = {};
+    lv_obj_t* previous[kPageCount] = {};
     for (int i = 0; i < kPageCount; ++i) {
-        if (m_screens[i] != nullptr) {
-            m_screens[i]->recreate();
+        if (m_screens[i] == nullptr) {
+            continue;
+        }
+        replacement[i] = lv_obj_create(nullptr);
+        if (replacement[i] == nullptr) {
+            for (auto* root : replacement) {
+                compat::deleteObj(root);
+            }
+            return false;
         }
     }
+    setPalette(id);
+    for (int i = 0; i < kPageCount; ++i) {
+        if (m_screens[i] != nullptr) {
+            previous[i] = m_screens[i]->screen();
+            m_screens[i]->populateScreen(replacement[i]);
+        }
+    }
+    reload();
+    for (auto* root : previous) {
+        compat::deleteObj(root);
+    }
+    return true;
 }
 
 void ScreenManager::reload() {
