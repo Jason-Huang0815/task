@@ -10,6 +10,7 @@
  * 用法：开机后等 3 秒开始；按 RST 重新校准并清零步数。
  */
 
+#include <atomic>
 #include <cstdint>
 
 #include "driver/mpu6050.h"
@@ -23,6 +24,7 @@
 namespace {
 
 const char* kTag = "imu";
+std::atomic<uint32_t> g_step_count{0};
 
 constexpr uint8_t kAddr = 0x68;
 constexpr uint32_t kPeriodMs = 20;    /* 50 Hz 采样周期 */
@@ -72,7 +74,9 @@ void sampleTask(void*) {
 
             const float tSec = static_cast<float>(nowUs - t0) * 1e-6f;
             if (steps.update(tSec, f.ax, f.ay, f.az)) {
-                ESP_LOGI("step", "steps=%d cadence=%.0f", steps.steps(), steps.cadence());
+                const int count = steps.steps();
+                g_step_count.store(static_cast<uint32_t>(count), std::memory_order_relaxed);
+                ESP_LOGI("step", "steps=%d cadence=%.0f", count, steps.cadence());
             }
         }
         /* vTaskDelayUntil：严格 20 ms 周期，不会被读 I2C 的耗时拖慢 */
@@ -81,6 +85,10 @@ void sampleTask(void*) {
 }
 
 }  // namespace
+
+extern "C" uint32_t hb_imu_steps(void) {
+    return g_step_count.load(std::memory_order_relaxed);
+}
 
 extern "C" void hb_start_imu_sampling(void) {
     xTaskCreate(sampleTask, "imu_sample", 4096, nullptr, 5, nullptr);
