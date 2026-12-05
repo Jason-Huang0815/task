@@ -52,7 +52,7 @@
 
 ## 0. 当前状态（先读这一段）
 
-**仓库根目录是联调固件入口。** 主工程使用正点原子 RGB 屏和 GT9xxx 触摸驱动。MPU6050 与触摸共用 I2C1（SDA 为 GPIO39，SCL 为 GPIO38）。板载计步器的累计步数同时用于串口、表盘和运动页。
+**仓库根目录是联调固件入口。** 主工程使用正点原子 RGB 屏和 GT9xxx 触摸驱动。MPU6050 与触摸共用 I2C1（SDA 为 GPIO39，SCL 为 GPIO38）；体温传感器 TMP117 走 **IO19/IO20 的软件 I2C**——P1 排针上那 20 个脚已全被 RGB 屏和八线 PSRAM 占死，ESP32-S3 的 2 个 I2C 控制器（41/42、38/39）也已满，**只有原生 USB 的 D-/D+（19/20）真正空闲**（本工程烧录与日志走 CH340 的 UART0，不用原生 USB）。`sdkconfig` 不用改（实测不关 USB-Serial-JTAG 也能用；别为了腾脚去关它），但**原生 USB-C 口不能插电脑**。详见 [`docs/pinout.md`](docs/pinout.md) 1.5 节。板载计步器的累计步数同时用于串口、表盘和运动页。
 
 老师提供的 [LVGL 8.4 课程框架](firmware/health-band/README.md) 可以单独构建，用演示数据运行六页界面，也供联调固件排查刷屏和触摸问题时参考。
 
@@ -63,7 +63,8 @@
 | 主机侧构建（CMake + CTest） | ✅ 可用 | 不需要开发板，秒级回归 |
 | `hb_common` 数据类型 / 事件 / 设置 / 接口 | ✅ 已实现 | 无任何 IDF、LVGL 依赖 |
 | `EventBus` / `StepService` / `SedentaryService` | ✅ 已实现 | 带单元测试，可直接调参 |
-| `I2CBus` / MPU6050 / MAX30102 / TMP117 | ✅ 骨架代码 | 寄存器值需按实物手册复核 |
+| `I2CBus` / MPU6050 / MAX30102 | ✅ 骨架代码 | 寄存器值需按实物手册复核 |
+| TMP117 体温 + 屏幕显示 | ✅ 已接通 | 5 Hz 采样、5 点平均，接线与验证见 [docs/temp-integration.md](docs/temp-integration.md) |
 | 显示 / 触摸 / LVGL 六页面 | 已接入 RGB 屏和触摸 | 联调固件见 `main/ui_port.cpp`，课程框架见 `firmware/health-band/` |
 | `SensorHub` / `RecordStore` / 同步 / 看门狗 | ⏳ TODO(P2/P5) | 见 `docs/architecture.md` 路线图 |
 | Qt PC 端 | ⏳ 选做(P6) | 不在本仓库内 |
@@ -94,7 +95,7 @@
 | 主控 | ESP32-S3-WROOM-1 **N16R8** | 16 MB Flash + 8 MB PSRAM | — |
 | 六轴 IMU | MPU6050（GY-521） | I2C `0x68` | SDA=GPIO8，SCL=GPIO9 |
 | PPG | MAX30102 | I2C `0x57` | 同上 |
-| 温度 | TMP117 | I2C `0x48` | 同上 |
+| 温度 | TMP117（GY-117 模块） | I2C `0x48` | **SDA=GPIO19，SCL=GPIO20**（原生 USB 脚借用，软件 I2C；sdkconfig 无需改动） |
 | 触摸 | FT6236（文档）/ GT9xxx（实物屏） | I2C `0x38` / `0x14`、`0x5D` | INT=17，RST=18 |
 | 显示 | 4.3" 800×480 | 文档按 SPI；实物套装为 RGB | SCK=12，MOSI=11，CS=10，DC=14，RST=15，BL=16 |
 | 按键 | 6×6 轻触 | GPIO 输入 | GPIO4，10 kΩ 上拉，100 nF |
@@ -577,7 +578,7 @@ ctest --preset host-debug --output-on-failure
 | 项目 | 方法 | 通过标准 |
 | --- | --- | --- |
 | 电源 | 万用表 | 3.25–3.35 V，纹波 < 50 mV |
-| I2C | `i2c-tools` 扫描 | 0x38/0x48/0x57/0x68 全部出现 |
+| I2C | 串口日志扫描 | 触摸总线出现 `0x14/0x5D`、`0x68`；体温软件 I2C 出现 `0x48` |
 | 显示 | 点屏程序 | 纯色/彩条无花屏 |
 | 触摸 | 五点校准 | 误差 ≤ 2 mm |
 | 计步 | 100 步 × 5 组 | 误差 ≤ 3% |
@@ -596,7 +597,7 @@ ctest --preset host-debug --output-on-failure
 | `CMake Error: could not find generator Ninja` | `pip install ninja` 或改用 `-G "MinGW Makefiles"` |
 | 串口打不开 / `Permission denied` | 关掉其他监视器，换 USB 口，检查 CH340 驱动 |
 | 屏幕白屏 | 先量 3.3 V 与 BL，再查 CS/DC/RST 与 SPI 模式 |
-| I2C 扫不到 | 量上拉、确认 AD0/ADD0、换杜邦线 |
+| I2C 扫不到 | 量上拉、确认 AD0/ADD0、换杜邦线；TMP117 是软件 I2C，先看日志有没有 `自动识别到 TMP117(0x48)：SDA=19 SCL=20`；再看原生 USB-C 口是否插了线、模块插针是否松动 |
 | CLion 头文件标红 | 重新 Load CMake Project；确认 `TASK_HOST=ON` |
 | 主机测试乱码 | 终端改 UTF-8；源码本身是 UTF-8 |
 

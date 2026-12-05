@@ -8,7 +8,9 @@
  * 装配顺序（对应第 10 课：lv_init / disp / indev / tick / handler）：
  *   1. hb_bsp_display_init()  —— XL9555 + 读面板 ID + 创建 RGB 面板 + 开背光
  *   2. lvgl_port_init()       —— 建 LVGL 任务与 5 ms 时基（等于课件的 tick + handler）
- *   3. lvgl_port_add_disp_rgb() —— 注册显示设备（flush 由 esp_lvgl_port 负责）
+ *   3. lv_display_create()   —— 注册 RGB565 双缓冲显示设备 + 换帧握手回调
+ *      （换帧握手是画面上下抖动的解药，详见 docs/display-issue.md；
+ *        这版代码来自 2cfa80a，曾被 c1be1d9 的合并误覆盖，现已恢复）
  *   4. hb_bsp_touch_init() + 自建 indev —— 注册触摸输入设备
  *   5. UiBridge::begin()      —— 建状态栏、六个页面与弹窗
  *   6. 常驻任务里调 UiBridge::tick() 刷新模型
@@ -17,10 +19,12 @@
 #include <cstdint>
 #include <cstring>
 
+#include "esp_attr.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "esp_lcd_panel_ops.h"
@@ -48,6 +52,14 @@ void hb_bsp_paint_bars(void* panel_handle);
 /* 传感器自检与 50 Hz 采样（bringup_i2c.cpp / imu_sample.cpp） */
 extern "C" void hb_bringup_i2c_mpu(void);
 extern "C" void hb_start_imu_sampling(void);
+/* 计步器累计步数：imu_sample.cpp 里 50 Hz 任务算好后放在这里，
+   UiBridge 每次 tick 取一次。不传这个值，界面上的步数会一直停在 0。 */
+extern "C" uint32_t hb_imu_steps(void);
+
+/* 温度传感器 TMP117 的采样任务（temp_sample.cpp） */
+extern "C" void hb_start_temp_sampling(void);
+extern "C" int32_t hb_temp_x100(void);
+extern "C" bool hb_temp_valid(void);
 
 namespace {
 
@@ -61,6 +73,18 @@ constexpr uint32_t kVres = 480;
 constexpr uint32_t kBytesPerPixel = 2;
 /* 分带渲染：每次刷 40 行，写 PSRAM 的量小，屏幕 DMA 不会被拖慢 */
 constexpr uint32_t kLinesPerChunk = 40;
+
+/* ==== 换帧握手（修复画面上下抖动，来自 2cfa80a 的版本，合并时被误覆盖）====
+ * 现象：整幅画面快速上下抽动。原因是 flush 提交新帧后立刻让 LVGL 复用旧缓冲，
+ * 而面板 DMA 可能还在读那块缓冲 → 换帧时序打架。
+ * 做法：RGB 驱动每读完一帧会回调 on_bounce_frame_finish，在回调里给信号量；
+ * flush 提交后必须等到这个通知（说明驱动已经切到新帧）才 flush_ready，
+ * 这样 LVGL 的重绘永远落在 DMA 不读的那块缓冲上。
+ * 等待超时就重启传输（esp_lcd_rgb_panel_restart）并打日志，便于现场判断是不是
+ * PSRAM 带宽不够/时序被别的任务打断。 */
+constexpr TickType_t kFrameTimeout = pdMS_TO_TICKS(100);
+StaticSemaphore_t g_frame_done_storage;
+SemaphoreHandle_t g_frame_done = nullptr;
 
 /* 触摸：把 BSP 的扫描结果转成 LVGL 的按下/松开事件 */
 void touch_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
@@ -77,25 +101,34 @@ void touch_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 }
 
-/* 方案 A：画展分家。
- * LVGL 永远只画 fb0（单绘制缓冲），flush 里把 fb0 整块抄到 fb1，
- * DMA 永远只展 fb1。装修队和快递员各用各的画布，从根上消除换岗打架
- * （docs/display-issue.md 里方案 1~11 全失败后的新尝试，待真机验证）。 */
+/* 方案 A（带换帧握手）：LVGL 在 fb1 里画，提交后等驱动确认换帧，再复用另一块。
+ * 换帧完成回调：驱动读完上一帧、切到新帧后触发，这里给信号量唤醒 flush 线程。 */
+bool IRAM_ATTR on_bounce_frame_done(esp_lcd_panel_handle_t,
+                                    const esp_lcd_rgb_panel_event_data_t*, void* context) {
+    /* 注册发生在面板启动后：驱动先设回调、再设 context，这里要做空判断 */
+    if (context == nullptr) {
+        return false;
+    }
+    BaseType_t wake = pdFALSE;
+    xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(context), &wake);
+    return wake == pdTRUE;
+}
+
 uint32_t g_flush_count = 0;  /* 临时统计：每秒刷了多少次 */
 
-/* 展板：bringup_display() 里从面板双帧缓冲中取到的第二块 */
-void* g_display_fb = nullptr;
-
 void lvgl_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
-    (void)area;
     auto* panel = static_cast<esp_lcd_panel_handle_t>(lv_display_get_user_data(disp));
 
-    /* 画布 → 展板整块拷贝（RGB565：800×480×2 = 768 KB，PSRAM 内部，毫秒级） */
-    memcpy(g_display_fb, px_map,
-           static_cast<size_t>(kHres) * kVres * kBytesPerPixel);
-    /* 快递员永远只从展板搬 */
-    esp_lcd_panel_draw_bitmap(panel, 0, 0, static_cast<int>(kHres), static_cast<int>(kVres),
-                              g_display_fb);
+    /* 提交本次画好的那一块（FULL 模式下 area 就是整屏） */
+    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1,
+                                             area->y2 + 1, px_map));
+
+    /* 提交后清掉旧通知；等下一次通知到来，说明驱动已读完旧帧并选中本次提交的帧 */
+    xSemaphoreTake(g_frame_done, 0);
+    while (xSemaphoreTake(g_frame_done, kFrameTimeout) != pdTRUE) {
+        ESP_LOGW(kTag, "等待 RGB 帧切换超时，请求在下一个 VSYNC 恢复传输");
+        ESP_ERROR_CHECK(esp_lcd_rgb_panel_restart(panel));
+    }
     ++g_flush_count;
     lv_display_flush_ready(disp);
 }
@@ -123,16 +156,26 @@ bool bringup_display() {
         return false;
     }
 
-    /* 方案 A：fb0 给 LVGL 当画布，fb1 做展板（DMA 只从 fb1 搬） */
-    g_display_fb = fb1;
+    /* 换帧握手：注册驱动回调，context 就是信号量 */
+    g_frame_done = xSemaphoreCreateBinaryStatic(&g_frame_done_storage);
+    if (g_frame_done == nullptr) {
+        ESP_LOGE(kTag, "创建换帧信号量失败");
+        return false;
+    }
+    esp_lcd_rgb_panel_event_callbacks_t callbacks{};
+    callbacks.on_bounce_frame_finish = on_bounce_frame_done;
+    const esp_err_t callback_err =
+        esp_lcd_rgb_panel_register_event_callbacks(panel, &callbacks, g_frame_done);
+    if (callback_err != ESP_OK) {
+        ESP_LOGE(kTag, "注册 RGB 换帧回调失败: %s", esp_err_to_name(callback_err));
+        return false;
+    }
 
-    const lvgl_port_cfg_t port_cfg = {
-        .task_priority = 4,
-        .task_stack = 8192,
-        .task_affinity = -1,
-        .task_max_sleep_ms = 500,
-        .timer_period_ms = 5,
-    };
+    lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    port_cfg.task_stack = 8192;
+    /* 与面板中断同核：否则可能另一核先把旧通知清掉，才轮到这条通知送达，
+       握手就永远等不到，表现为周期性"帧切换超时"和画面抽动。 */
+    port_cfg.task_affinity = xPortGetCoreID();
     const esp_err_t port_err = lvgl_port_init(&port_cfg);
     if (port_err != ESP_OK) {
         ESP_LOGE(kTag, "lvgl_port_init 失败: %s", esp_err_to_name(port_err));
@@ -147,13 +190,14 @@ bool bringup_display() {
     lv_display_set_user_data(disp, panel);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(disp, lvgl_flush_cb);
-    lv_display_set_buffers(disp, fb0, nullptr,
+    /* 双缓冲：驱动上电先读 fb0，所以 LVGL 的首帧画在 fb1，之后两者交替 */
+    lv_display_set_buffers(disp, fb1, fb0,
                            static_cast<uint32_t>(kHres * kVres * kBytesPerPixel),
                            LV_DISPLAY_RENDER_MODE_FULL);
     lvgl_port_unlock();
 
-    ESP_LOGI(kTag, "显示设备就绪 %ux%u (方案A画展分家: 画 fb0=%p 展 fb1=%p)", (unsigned)kHres,
-             (unsigned)kVres, fb0, fb1);
+    ESP_LOGI(kTag, "显示设备就绪 %ux%u (RGB565 双缓冲，等待换帧: 画 fb1=%p / 次 fb0=%p)",
+             (unsigned)kHres, (unsigned)kVres, fb1, fb0);
     return true;
 }
 
@@ -198,6 +242,9 @@ extern "C" void hb_ui_start(void) {
     hb_bringup_i2c_mpu();
     hb_start_imu_sampling();
 
+    /* 温度传感器挂同一条总线：1 Hz 出数，经 UiBridge 送到表盘与体温页 */
+    hb_start_temp_sampling();
+
     /* 装配界面 */
     static app::UiBridge bridge(bus, app.stepService(), app.sedentaryService(), app.settings());
 
@@ -226,7 +273,9 @@ extern "C" void hb_ui_start(void) {
     uint32_t last_count = 0;
     while (true) {
         const uint32_t now_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
-        bridge.tick(now_ms);
+/* 步数与体温都由采样任务放在原子量里，这里每 20 ms 取一次注入界面：
+           步数从 imu_sample.cpp 取，体温从 temp_sample.cpp 取。 */
+        bridge.tick(now_ms, hb_imu_steps(), hb_temp_x100(), hb_temp_valid());
         app.tick();
 
         /* 临时：每 2 秒报一次真实刷屏频率 */
