@@ -33,6 +33,27 @@
 
 在实物上检查表盘静置、滑动切页和 MPU6050 连续采样时的画面。串口应显示「RGB565 双缓冲，等待换帧」，持续运行时留意是否出现换帧超时。
 
+## 复盘：这个修复曾经被合并覆盖，又重新抖动过一次
+
+2026-12-05 的时间线（`git log` 可查）：
+
+| 提交 | 时间 | `main/ui_port.cpp` 里的换帧握手 |
+| --- | --- | --- |
+| `2cfa80a` display device step count and synchronize RGB buffer swaps | 14:55 | ✅ 有（信号量 + `on_bounce_frame_finish` + 超时重启） |
+| `1df6372` 方案A画展分家（另一条分支） | 13:14 | ❌ 无（memcpy 到固定展板） |
+| `c1be1d9` 合并 PR #6（`fix/display-jitter`） | 16:16 | ❌ **被另一分支的同名文件整体覆盖，握手代码丢失** |
+
+结果：14:55 验证过的好版本没能进主干，板子从 16:16 起一直跑着丢握手的版本，画面重新抽动。
+现场表现为"以前好了，重新烧一版又抖"。
+
+### 以后的检查方法（改完 `ui_port.cpp` 或做完合并必看）
+
+1. 启动日志必须出现 `显示设备就绪 800x480 (RGB565 双缓冲，等待换帧: 画 fb1=… / 次 fb0=…)`；
+2. 运行中**不应该**周期性出现 `等待 RGB 帧切换超时`；
+3. `main/ui_port.cpp` 里应能 grep 到 `on_bounce_frame_finish`、`xSemaphoreTake(g_frame_done`；
+4. 合并冲突时，**不要**用「方案A画展分家」那一版覆盖：它把 LVGL 画布和展板分开，flush 里用
+   `memcpy` 整块抄 768 KB 到 DMA 正在读的缓冲，没有换帧同步，抖动必回。
+
 ## 参考工程与之前的排查方向
 - 参考工程 `D:\DSHcun\ui_health_band`（LVGL 8）在同一块屏上稳定，它的刷屏逻辑在
   `main/APP/lvgl_demo.c` 的 `lv_port_disp_init()` / `lvgl_disp_flush_cb()`：
