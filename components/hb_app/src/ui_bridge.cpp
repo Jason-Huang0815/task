@@ -101,6 +101,19 @@ void UiBridge::tick(uint32_t nowMs, uint32_t steps) {
 }
 
 void UiBridge::tick(uint32_t nowMs, uint32_t steps, int32_t tempX100, bool tempValid) {
+    applyTick(nowMs, buildModel(steps, tempX100, tempValid));
+}
+
+void UiBridge::tick(uint32_t nowMs, const ui::Model* overrideModel, uint16_t stepBonus) {
+    /* 仿真专用入口：注入帧整帧接管，否则下一帧就被 service 数据覆盖回去。 */
+    if (overrideModel != nullptr) {
+        applyTick(nowMs, *overrideModel);
+        return;
+    }
+    applyTick(nowMs, buildModel(m_steps.steps() + stepBonus, 0, false));
+}
+
+void UiBridge::applyTick(uint32_t nowMs, const ui::Model& model) {
     uint32_t deltaMs = nowMs - m_lastTickMs;
     m_lastTickMs = nowMs;
     if (deltaMs > kMaxTickGapMs) {
@@ -115,7 +128,7 @@ void UiBridge::tick(uint32_t nowMs, uint32_t steps, int32_t tempX100, bool tempV
             }
         }
     }
-    m_ui.setModel(buildModel(steps, tempX100, tempValid));
+    m_ui.setModel(model);
     m_ui.tick(nowMs);
 }
 

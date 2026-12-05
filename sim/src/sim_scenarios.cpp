@@ -237,6 +237,9 @@ void scenarioTempDisplay(sim::Fixture& fixture, sim::Checks& checks) {
         fixture.step();
     }
     checks.expect(fixture.nav().current() == PageId::Temp, "三次短按后停在体温页");
+    /* 新版切页带淡入：nav 立刻变，画面要等动画跑完才是体温页。
+       不推进时间直接截图，截到的是上一页（曾经踩过：断言全过、图是心率页）。 */
+    fixture.advance(400);
     checks.expect(fixture.hasText("33.4"), "体温页大数字显示 33.4");
     checks.expect(fixture.hasText("基线"), "体温页显示了基线行");
     if (!fixture.hasText("33.4")) {
