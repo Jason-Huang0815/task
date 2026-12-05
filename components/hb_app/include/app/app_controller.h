@@ -18,6 +18,7 @@ public:
 
     StepService& stepService() { return m_step; }
     SedentaryService& sedentaryService() { return m_sedentary; }
+    Settings& settings() { return m_settings; }
 
 private:
     EventBus& m_bus;

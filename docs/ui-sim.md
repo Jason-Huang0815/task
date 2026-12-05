@@ -90,7 +90,129 @@ powershell -ExecutionPolicy Bypass -File tools/gen_font_subset.ps1
 python tools/check_font_glyphs.py
 ```
 
-生成目录为 `components/hb_ui/src/fonts/`，包括 16/20/26 px 中文字库和 48/112 px 数字字库。固件与仿真各自用 CMake 收集目录中的 `.c` 文件，并设置 `HB_UI_HAS_CN_FONT`。`tools/check_font_glyphs.py` 从页面与部分 UI 源文件提取所需字符，检查生成字库的字形和代表性文案宽度。设置页 `Fonts` 场景则检查该页当前标签的 CJK 字形。
+需要 Node 和 `lv_font_conv`：
+
+```powershell
+npm install -g lv_font_conv
+```
+
+脚本读 `tools/font_symbols.txt`（界面里出现的全部汉字），生成 5 个字库到
+`components/hb_ui/src/fonts/`：
+
+| 文件 | 用途 | 字号 |
+| --- | --- | --- |
+| `hb_font_cn_16.c` | 状态栏、次要说明 | 16 px，bpp4 |
+| `hb_font_cn_20.c` | 正文、列表 | 20 px，bpp4 |
+| `hb_font_cn_26.c` | 卡片标题 | 26 px，bpp4 |
+| `hb_font_num_48.c` | 步数、心率 | 48 px，bpp4 |
+| `hb_font_num_112.c` | 表盘大数字 | 112 px，bpp2 |
+
+合计约 **712 KB**（`112` 用 bpp2 是为了压体积，大字号不缺抗锯齿）。
+
+### 5.3 字体从哪来
+
+默认用系统字体：中文 `C:\Windows\Fonts\Deng.ttf`（等线），数字 `C:\Windows\Fonts\consola.ttf`（等宽）。
+脚本参数可以换：
+
+```powershell
+powershell -File tools/gen_font_subset.ps1 -CnFont "C:\Windows\Fonts\simhei.ttf" -NumFont "C:\Windows\Fonts\consola.ttf"
+```
+
+> **`msyh.ttc` 不能用**：它是 TTC 字体集合，lv_font_conv 报
+> `Unsupported OpenType signature ttcf`。要用微软雅黑请先在系统里导出单体 TTF。
+
+### 5.4 怎么进构建
+
+两个 CMake 都做了自动处理，字库在就编、不在就跳过：
+
+- `sim/CMakeLists.txt`：`file(GLOB .../hb_ui/src/fonts/*.c)`，有文件时定义宏 `HB_UI_HAS_CN_FONT=1`（只对仿真目标）。
+- `components/hb_ui/CMakeLists.txt`：同样 glob，有文件时把 `.c` 加进 `SRCS` 并对 `hb_ui` 定义 `HB_UI_HAS_CN_FONT=1`（`PUBLIC`，`hb_app` 也看得到）。
+
+`components/hb_ui/include/ui/fonts.h` 里，宏为 1 时用 `hb_font_cn_*`，为 0 时回退 Montserrat——
+所以**没生成字库也不会编译失败**，只是中文显示成方框。
+
+生成完字库后，固件和仿真都要重新构建一次（CMake 配置会被 glob 结果改变）。
+
+### 5.5 新增了中文文案怎么办
+
+1. 把新字补进 `tools/font_symbols.txt`（一个文件里所有的汉字，去重）。
+2. 重跑 `tools/gen_font_subset.ps1`。
+3. 重编仿真，跑 `ui_sim_tests.exe`——`fonts` 场景会告诉你有没有漏。
+
+`python tools/check_ui_deps.py` 也会核对“源码里出现的中文是否都在符号表里”，
+提交前跑一次能少一次返工。
+
+---
+
+## 6. 常见故障
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `LVGL not found ...` | `managed_components` 里没有 LVGL | 先 `idf.py build`，或按第 1 节手动 clone |
+| `error C1189: LV_OS_WINDOWS is required` | `lv_conf.h` 里 `LV_USE_WINDOWS 1` 但没给 `LV_USE_OS` | 本仓库已配好 `LV_USE_OS LV_OS_WINDOWS`；自己改 lv_conf 时别漏 |
+| 窗口一片白、日志 `No draw buffer` | 用了 LVGL 自带 `lv_windows_create_display` | 本项目已改为自绘 Win32 窗口 + `StretchDIBits`，不走那条路 |
+| 中文全是方框 | 字库没生成或宏没开 | 跑 `gen_font_subset.ps1`，确认 `components/hb_ui/src/fonts/` 有 5 个 `.c` |
+| 编译特别慢（10 min+） | MSBuild 默认串行编 LVGL | `cmake --build ... -j 8` |
+| `windows.h` 里一堆 `min/max` 报错 | 没定义 `NOMINMAX` | 本项目 CMake 已加；新加文件时别在 `windows.h` 前 include STL |
+| 改了 `lv_conf.h` 后行为没变 | LVGL 目标没重编 | 删 `sim/build` 重新配置 |
+| 截图里两张屏叠在一起 | 180 ms 淡入没走完 | `capture()` 已经先推 20 帧动画；自己写截图逻辑时记得照做 |
+
+---
+
+## 7. 这套仿真测不到什么
+
+要如实说明，别把仿真当验收：
+
+- **真实触摸**：GT9147 的坐标、镜像、校准都不在仿真里，那是角色 C 的驱动。
+- **真实背光**：`BacklightPort` 在仿真里只记录调用，不驱动 GPIO/PWM。
+- **帧率与内存**：PC 上跑的 FPS 和 ESP32-S3 的 PSRAM 带宽无关；M8 的帧率验收必须在真机上做。
+- **RGB 时序**：黑屏、偏色、撕裂这类问题只有真屏能暴露。
+- **传感器数据**：仿真里的步数、久坐是注入的，算法正确性归角色 D。
+
+仿真能保证的是：**页面布局、中文、导航、按键语义、弹窗状态机、事件队列**这些纯逻辑与绘制层面的东西，
+在烧板子之前就已经是对的。
+
+## 7. 动效与换肤（2026-11 起）
+
+仿真里能直接验证这两件"看得见"的改动：
+
+| 操作 | 现象 |
+| --- | --- |
+| 设置页 → 主题配色 → 切换 | 整屏换色（5 套预设循环：深夜青/莫兰迪暮色/赛博紫/森林墨/暖沙浅色），底部页点滑块弹簧滑动 |
+| 任意切页 | 页点滑块带过冲地滑到新位置，约 220 ms |
+| 久坐/跌倒弹窗弹出 | 卡片从 92% 弹到 100%（220 ms），带轻微过冲；遮罩不透明度随配色变化 |
+| 表盘步数刷新 | 数值直接落值（数字滚动动画留到 W3，避免仿真里与 1 s 刷新打架） |
+
+配色只替换 `ui/palette.h` 里的令牌，页面代码一行都不用改；这就是 `Ink` 抽象的意义。
+
+### 7.1 鼠标/触摸
+
+交互窗口现在挂了一个 LVGL 指针 indev：窗口客户区坐标会按 800×480 缩放映射，
+所以点按钮、点弹窗、点页点都是真实链路（`LV_EVENT_CLICKED` → 页面回调），
+不再靠按数字键模拟。窗口被放大/缩小时坐标依然对得上。
+
+按住左键横拖等同手指滑动：左滑下一页、右滑上一页（弹窗期间无效）。
+它走的是 LVGL 的 `LV_EVENT_GESTURE`，和烧到板子上的代码完全同一条链路，
+所以**新加滑动逻辑先在仿真里拖一遍，再去烧板**。
+
+### 7.2 新增截图
+
+`scenarioPalette` 会额外产出 5 张配色截图（s7–s11），加上原来的 6 张，
+一共 11 张，都在 `sim/out/` 下，可直接贴进实验报告。
+
+## 11. 逐页走查与截图（v7）
+
+测试程序现在会为六个页面各留一张 800×480 截图（`out/s12_sport.png` … `out/s16_settings.png`），
+加上开机、久坐弹窗、跌倒弹窗、五套配色、字库面板，共 16 张。
+
+想手动逐页看，可以让窗口直接停在某一页（参数是 0–5）：
+
+```powershell
+.\build\bin\Release\ui_sim.exe 3      # 0 表盘 / 1 运动 / 2 心率血氧 / 3 体温 / 4 久坐 / 5 设置
+```
+
+键位不变：`1`–`6` 切页、`L` 长按（背光）、`V` 超长按（回表盘）、`A` 久坐提醒、
+`F` 跌倒弹窗、`S` 步数 +100、`Esc` 退出；鼠标可直接点按钮。
 
 ## 6. 验证范围
 

@@ -43,6 +43,20 @@ esp_err_t I2CBus::begin(gpio_num_t sda, gpio_num_t scl, uint32_t hz) {
     return ESP_OK;
 }
 
+esp_err_t I2CBus::attach(i2c_master_bus_handle_t bus, uint32_t hz) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_bus != nullptr) {
+        return ESP_OK;
+    }
+    if (bus == nullptr) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    m_bus = bus;
+    m_hz = hz;
+    ESP_LOGI(kTag, "attached to existing bus, %" PRIu32 " Hz", hz);
+    return ESP_OK;
+}
+
 i2c_master_dev_handle_t I2CBus::deviceFor(uint8_t addr) {
     for (int i = 0; i < m_deviceCount; ++i) {
         if (m_devices[i].addr == addr) {

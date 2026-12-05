@@ -85,6 +85,11 @@ private:
     void syncDots(int index, bool animate);
     void applyBrightness(int pct);
 
+    /// 首次 tick 时把 GESTURE 回调挂到指针输入设备上（固件与仿真的 indev 创建时机不同）。
+    void ensureGestureHook();
+    /// LVGL 9 把 GESTURE 事件发给 indev，而不是屏幕对象；左右滑 = 上/下一页。
+    static void onGestureEvent(lv_event_t* event);
+
     UiConfig m_config;
     UiCallbacks m_callbacks;
     ScreenManager m_screens;
@@ -107,6 +112,7 @@ private:
 
     PaletteId m_pendingPalette = PaletteId::Count;
     bool m_started = false;
+    bool m_gestureHooked = false;
     bool m_dialogVisible = false;
     bool m_dirty = true;  // 首帧或刚切屏时立刻刷新一次
     int m_brightness = -1;

@@ -84,7 +84,7 @@ bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
     m_sedentaryPage.setCallbacks(callbacks);
     m_settingsPage.setCallbacks(callbacks);
 
-    m_ui.setModel(buildModel());
+    m_ui.setModel(buildModel(m_steps.steps()));
     m_ui.start();  // 首次装载首页会重建状态栏与弹层，因此弹层绑定放在 start 之后
 
     m_overlay.create(&m_ui);
@@ -92,12 +92,11 @@ bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
     return true;
 }
 
-void UiBridge::tick(uint32_t nowMs, const ui::Model* overrideModel, uint16_t stepBonus) {
-#if defined(ESP_PLATFORM)
-    m_actionNowUs = nowUs();
-#else
-    m_actionNowUs += static_cast<int64_t>(nowMs - m_lastTickMs) * 1000;
-#endif
+void UiBridge::tick(uint32_t nowMs) {
+    tick(nowMs, m_steps.steps());
+}
+
+void UiBridge::tick(uint32_t nowMs, uint32_t steps) {
     uint32_t deltaMs = nowMs - m_lastTickMs;
     m_lastTickMs = nowMs;
     if (deltaMs > kMaxTickGapMs) {
@@ -112,15 +111,7 @@ void UiBridge::tick(uint32_t nowMs, const ui::Model* overrideModel, uint16_t ste
             }
         }
     }
-    ui::Model model = overrideModel != nullptr ? *overrideModel : buildModel();
-    if (overrideModel == nullptr && stepBonus != 0) {
-        const uint32_t steps = static_cast<uint32_t>(model.steps) + stepBonus;
-        model.steps = static_cast<uint16_t>(steps > 0xFFFFu ? 0xFFFFu : steps);
-        model.distanceM = static_cast<uint32_t>(model.steps) * 7u / 10u;
-        model.kcal = model.steps / 30u;
-        model.sevenDay[6] = model.steps;
-    }
-    m_ui.setModel(model);
+    m_ui.setModel(buildModel(steps));
     m_ui.tick(nowMs);
 }
 
@@ -128,11 +119,10 @@ void UiBridge::onEvent(const hb::Event& event) { m_ui.postEvent(event); }
 
 void UiBridge::setSyncState(uint8_t state) { m_syncState = state; }
 
-ui::Model UiBridge::buildModel() const {
+ui::Model UiBridge::buildModel(uint32_t steps) const {
     ui::Model model;
     model.epochSec = static_cast<uint32_t>(std::time(nullptr));
 
-    const uint32_t steps = m_steps.steps();
     model.steps = static_cast<uint16_t>(steps > 0xFFFFu ? 0xFFFFu : steps);
 
     const float cadence = m_steps.cadence();

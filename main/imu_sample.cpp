@@ -1,0 +1,95 @@
+/**
+ * @file    imu_sample.cpp
+ * @brief   50 Hz 连续采样 MPU6050，边采边算步数
+ *
+ * 输出格式（每行一个样本，单位：g 和 deg/s）：
+ *   imu:  t_ms,ax,ay,az,gx,gy,gz      ← 原始数据，便于存文件后离线分析
+ *   step: steps=N cadence=M           ← 每确认一步打印一行
+ *
+ * 计步在板子上完成（hb::StepDetector），不依赖电脑。
+ * 用法：开机后等 3 秒开始；按 RST 重新校准并清零步数。
+ */
+
+#include <atomic>
+#include <cstdint>
+
+#include "driver/mpu6050.h"
+#include "driver/step_detector.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "hal/i2c_bus.h"
+
+namespace {
+
+const char* kTag = "imu";
+std::atomic<uint32_t> g_step_count{0};
+
+constexpr uint8_t kAddr = 0x68;
+constexpr uint32_t kPeriodMs = 20;    /* 50 Hz 采样周期 */
+constexpr uint32_t kStartDelayMs = 3000;
+constexpr uint32_t kSamples = 50 * 30; /* 30 秒（留足走动演示的时间） */
+
+void sampleTask(void*) {
+    /* 等原生 USB 口重新枚举完成 */
+    vTaskDelay(pdMS_TO_TICKS(kStartDelayMs));
+
+    auto& bus = hb::I2CBus::instance();
+    hb::Mpu6050 imu(bus, kAddr);
+    if (!imu.begin()) {
+        ESP_LOGE(kTag, "MPU6050 begin failed, sampling aborted");
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    /* 丢弃上电后的第一帧（寄存器还没填有效值） */
+    hb::ImuFrame warmup{};
+    imu.read(warmup);
+    vTaskDelay(pdMS_TO_TICKS(20));
+
+    /* 静态零偏校准：100 帧 × 20 ms = 2 秒，期间板子必须静止平放 */
+    ESP_LOGI(kTag, "开始静态校准，请保持板子静止平放 2 秒...");
+    if (!imu.calibrate()) {
+        ESP_LOGW(kTag, "校准失败，使用原始数据（零偏未扣除）");
+    }
+
+    ESP_LOGI(kTag, "START 50Hz (连续采样 + 板载计步)");
+    ESP_LOGI(kTag, "t_ms,ax,ay,az,gx,gy,gz");
+
+    /* 板载计步器：参数即 5×100 步标定的那套（见 StepParams 默认值） */
+    hb::StepDetector steps;
+
+    const int64_t t0 = esp_timer_get_time();
+    TickType_t lastWake = xTaskGetTickCount();
+
+    /* 连续采样：不再限定样本数，随时读串口都有数据 */
+    for (uint32_t i = 0;; ++i) {
+        hb::ImuFrame f{};
+        if (imu.read(f)) {
+            const int64_t nowUs = esp_timer_get_time();
+            ESP_LOGI(kTag, "%lld,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f",
+                     static_cast<long long>((nowUs - t0) / 1000), f.ax, f.ay, f.az,
+                     f.gx, f.gy, f.gz);
+
+            const float tSec = static_cast<float>(nowUs - t0) * 1e-6f;
+            if (steps.update(tSec, f.ax, f.ay, f.az)) {
+                const int count = steps.steps();
+                g_step_count.store(static_cast<uint32_t>(count), std::memory_order_relaxed);
+                ESP_LOGI("step", "steps=%d cadence=%.0f", count, steps.cadence());
+            }
+        }
+        /* vTaskDelayUntil：严格 20 ms 周期，不会被读 I2C 的耗时拖慢 */
+        vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(kPeriodMs));
+    }
+}
+
+}  // namespace
+
+extern "C" uint32_t hb_imu_steps(void) {
+    return g_step_count.load(std::memory_order_relaxed);
+}
+
+extern "C" void hb_start_imu_sampling(void) {
+    xTaskCreate(sampleTask, "imu_sample", 4096, nullptr, 5, nullptr);
+}

@@ -25,6 +25,10 @@ public:
     /// 初始化总线。重复调用返回 ESP_OK。
     esp_err_t begin(gpio_num_t sda, gpio_num_t scl, uint32_t hz = 400000);
 
+    /// 复用一条已经创建好的总线（例如板级驱动已经建好的触摸总线），
+    /// 避免同一组引脚被创建两次。重复调用返回 ESP_OK。
+    esp_err_t attach(i2c_master_bus_handle_t bus, uint32_t hz = 400000);
+
     bool read(uint8_t addr, uint8_t reg, uint8_t* buf, size_t len);
     bool write(uint8_t addr, uint8_t reg, uint8_t value);
     bool writeBytes(uint8_t addr, uint8_t reg, const uint8_t* data, size_t len);
