@@ -1,4 +1,4 @@
-# 屏幕显示问题交接说明（待修）
+# 屏幕显示问题交接说明（待上板验证）
 
 ## 现象
 界面能正常显示出来，但**整幅画面（含顶部状态栏、底部页点）会快速上下抽动/抖动**，
@@ -8,7 +8,7 @@
 - 面板 ID 读出 `0x4384`，800×480，RGB565
 - `num_fbs=2`、`bounce_buffer_size_px = 800*10`、`pclk 20 MHz`、像素时序均为正点原子原厂参数
 - **彩条测试稳定**：不使用 LVGL，直接往帧缓冲写入 8 条纯色彩条，画面完全不抖
-  → 说明屏幕硬件、PSRAM、DMA、时序都没问题，问题在 LVGL 这一层
+  → 面板在静态画面下能稳定传输。运行 LVGL 时，还需要检查绘制和屏幕读取同时访问 PSRAM 的情况。
 - 触摸（GT9xxx，I2C1 38/39）正常
 - MPU6050 在 I2C1 上地址 `0x68`，WHO_AM_I = 0x74，50 Hz 采样正常
 
@@ -25,12 +25,15 @@
 10. 加大垂直消隐（vbp=700）把帧率压到 13 fps → 屏失同步
 11. 关掉 bounce buffer → 花屏
 
-## 现在的代码状态
-`main/ui_port.cpp` 的 `bringup_display()` 当前是 **方案 5**：
-`lv_display_create` + 两块面板帧缓冲做 LVGL 绘制缓冲 + `RENDER_MODE_FULL`
-+ flush 里 `esp_lcd_panel_draw_bitmap()` 整屏交回。
+## 当前修复
 
-## 给继续修的人的建议
+- `main/ui_port.cpp` 显式使用 RGB565，按面板实际分辨率和每像素 2 字节设置缓冲区大小。首帧从空闲的第二块缓冲开始绘制。
+- 双缓冲换帧由 RGB 驱动的 `on_bounce_frame_finish` 通知确认。驱动读完上一帧并切换读取地址后，LVGL 才能重用旧帧缓冲。串口出现「等待 RGB 帧切换超时」时，驱动会在下一个 VSYNC 尝试恢复传输。
+- `sdkconfig.defaults` 与老师的参考工程对齐，启用了 `CONFIG_SPIRAM_XIP_FROM_PSRAM`。已有 `sdkconfig` 的开发环境需要在 `menuconfig` 里同步启用此项，或从默认配置重新生成 `sdkconfig`。
+
+在实物上检查表盘静置、滑动切页和 MPU6050 连续采样时的画面。串口应显示「RGB565 双缓冲，等待换帧」，持续运行时留意是否出现换帧超时。
+
+## 参考工程与之前的排查方向
 - 参考工程 `D:\DSHcun\ui_health_band`（LVGL 8）在同一块屏上稳定，它的刷屏逻辑在
   `main/APP/lvgl_demo.c` 的 `lv_port_disp_init()` / `lvgl_disp_flush_cb()`：
   LVGL 缓冲 = 面板两块帧缓冲，`disp_drv.full_refresh = 1`，

@@ -52,6 +52,10 @@
 
 ## 0. 当前状态（先读这一段）
 
+**仓库根目录是联调固件入口。** 主工程使用正点原子 RGB 屏和 GT9xxx 触摸驱动。MPU6050 与触摸共用 I2C1（SDA 为 GPIO39，SCL 为 GPIO38）。板载计步器的累计步数同时用于串口、表盘和运动页。
+
+老师提供的 [LVGL 8.4 课程框架](firmware/health-band/README.md) 可以单独构建，用演示数据运行六页界面，也供联调固件排查刷屏和触摸问题时参考。
+
 这是一个**可编译、可测试的骨架**，不是完成品。目录、接口、分层约束已经定好，算法与驱动按阶段填充。
 
 | 模块 | 状态 | 说明 |
@@ -60,7 +64,7 @@
 | `hb_common` 数据类型 / 事件 / 设置 / 接口 | ✅ 已实现 | 无任何 IDF、LVGL 依赖 |
 | `EventBus` / `StepService` / `SedentaryService` | ✅ 已实现 | 带单元测试，可直接调参 |
 | `I2CBus` / MPU6050 / MAX30102 / TMP117 | ✅ 骨架代码 | 寄存器值需按实物手册复核 |
-| 显示 / 触摸 / LVGL 六页面 | ⏳ TODO(P1/P4) | 见 `components/hb_ui/`、`hb_app/screens/` |
+| 显示 / 触摸 / LVGL 六页面 | 已接入 RGB 屏和触摸 | 联调固件见 `main/ui_port.cpp`，课程框架见 `firmware/health-band/` |
 | `SensorHub` / `RecordStore` / 同步 / 看门狗 | ⏳ TODO(P2/P5) | 见 `docs/architecture.md` 路线图 |
 | Qt PC 端 | ⏳ 选做(P6) | 不在本仓库内 |
 

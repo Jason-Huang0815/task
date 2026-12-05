@@ -3,8 +3,7 @@
  * @brief 正点原子 BSP 的 C 语言隔离层。
  *
  * 为什么单独一个 .c：BSP 的头文件是给 C 用的，在 C++ 里直接 include 会因为
- * 链接属性（extern "C"）冲突编译不过。这里用 C 把它们包成 4 个函数，
- * C++ 侧（ui_port.cpp）只看到这 4 个接口，两边都不受影响。
+ * 链接属性（extern "C"）冲突编译不过。这里用 C 封装 C++ 侧使用的接口。
  */
 
 #include <stdint.h>
@@ -80,7 +79,7 @@ void hb_bsp_i2c_scan(void)
 }
 
 /* IO 扩展 → 面板 ID → RGB 面板 → 背光 */
-esp_lcd_panel_handle_t hb_bsp_display_init(void)
+esp_lcd_panel_handle_t hb_bsp_display_init(uint32_t *width, uint32_t *height)
 {
     xl9555_init();              /* 顺带完成 I2C0(41/42) 初始化 */
     LCD_BL(0);                  /* 先关背光，避免上电花屏 */
@@ -94,6 +93,8 @@ esp_lcd_panel_handle_t hb_bsp_display_init(void)
 
     esp_lcd_panel_handle_t panel = rgblcd_init();
     if (panel != NULL) {
+        *width = rgbdev.pwidth;
+        *height = rgbdev.pheight;
         LCD_BL(1);              /* 面板就绪后再开背光 */
     }
     return panel;
