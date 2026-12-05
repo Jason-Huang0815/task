@@ -37,8 +37,9 @@ public:
 
     /// ui_task 里每帧调用：先刷新模型再驱动界面。
     void tick(uint32_t nowMs);
-    /// 使用板载计步器发布的累计步数刷新界面。
-    void tick(uint32_t nowMs, uint32_t steps);
+    /// 使用给定的步数刷新界面。跨日期累计值只用于步数显示，不写入今日柱状图。
+    void tick(uint32_t nowMs, uint32_t steps, bool stepsAreDaily = true,
+              const ui::Model* modelOverride = nullptr);
 
     /// 业务层事件入口（键盘、告警、佩戴状态……），转投界面队列。
     void onEvent(const hb::Event& event);
@@ -49,7 +50,7 @@ public:
     ui::UiService& ui() { return m_ui; }
 
 private:
-    ui::Model buildModel(uint32_t steps) const;
+    ui::Model buildModel(uint32_t steps, bool stepsAreDaily) const;
     ui::UiCallbacks makeCallbacks();
     void publish(hb::EventType type, int32_t value, hb::AlertKind alert = hb::AlertKind::None);
 

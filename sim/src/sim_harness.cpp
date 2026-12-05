@@ -183,7 +183,11 @@ Fixture::~Fixture() {
 }
 
 void Fixture::pump() {
-    m_bridge.tick(m_clock.nowMs(), m_hasOverride ? &m_override : nullptr, m_stepBonus);
+    const uint32_t serviceSteps = m_steps.steps();
+    const uint32_t steps = serviceSteps > UINT32_MAX - m_stepBonus
+                               ? UINT32_MAX
+                               : serviceSteps + m_stepBonus;
+    m_bridge.tick(m_clock.nowMs(), steps, /*stepsAreDaily=*/true, m_hasOverride ? &m_override : nullptr);
 }
 
 void Fixture::step() {

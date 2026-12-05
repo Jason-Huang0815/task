@@ -68,8 +68,7 @@ int percentOf(uint32_t value, uint32_t total) {
     if (total == 0) {
         return 0;
     }
-    int percent = static_cast<int>(value * 100 / total);
-    return percent > 100 ? 100 : percent;
+    return value >= total ? 100 : static_cast<int>(static_cast<uint64_t>(value) * 100 / total);
 }
 
 }  // namespace
@@ -141,7 +140,7 @@ void WatchFace::refresh(const ui::Model& model) {
 
     const int percent = percentOf(model.steps, 8000);
     char goal[48];
-    std::snprintf(goal, sizeof(goal), "今日目标 8 000 步 · 已完成 %d%%", percent);
+    std::snprintf(goal, sizeof(goal), "目标 8 000 步 · 已完成 %d%%", percent);
     ui::setText(m_goalText, goal);
     if (m_goalFill != nullptr) {
         const int width = (kGoalTrackW * percent) / 100;

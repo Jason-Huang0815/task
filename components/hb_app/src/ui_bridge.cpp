@@ -1,5 +1,6 @@
 #include "app/ui_bridge.h"
 
+#include <algorithm>
 #include <ctime>
 
 #include "ui/theme.h"
@@ -84,7 +85,7 @@ bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
     m_sedentaryPage.setCallbacks(callbacks);
     m_settingsPage.setCallbacks(callbacks);
 
-    m_ui.setModel(buildModel(m_steps.steps()));
+    m_ui.setModel(buildModel(m_steps.steps(), true));
     m_ui.start();  // 首次装载首页会重建状态栏与弹层，因此弹层绑定放在 start 之后
 
     m_overlay.create(&m_ui);
@@ -96,7 +97,7 @@ void UiBridge::tick(uint32_t nowMs) {
     tick(nowMs, m_steps.steps());
 }
 
-void UiBridge::tick(uint32_t nowMs, uint32_t steps) {
+void UiBridge::tick(uint32_t nowMs, uint32_t steps, bool stepsAreDaily, const ui::Model* modelOverride) {
     uint32_t deltaMs = nowMs - m_lastTickMs;
     m_lastTickMs = nowMs;
     if (deltaMs > kMaxTickGapMs) {
@@ -111,7 +112,7 @@ void UiBridge::tick(uint32_t nowMs, uint32_t steps) {
             }
         }
     }
-    m_ui.setModel(buildModel(steps));
+    m_ui.setModel(modelOverride != nullptr ? *modelOverride : buildModel(steps, stepsAreDaily));
     m_ui.tick(nowMs);
 }
 
@@ -119,11 +120,11 @@ void UiBridge::onEvent(const hb::Event& event) { m_ui.postEvent(event); }
 
 void UiBridge::setSyncState(uint8_t state) { m_syncState = state; }
 
-ui::Model UiBridge::buildModel(uint32_t steps) const {
+ui::Model UiBridge::buildModel(uint32_t steps, bool stepsAreDaily) const {
     ui::Model model;
     model.epochSec = static_cast<uint32_t>(std::time(nullptr));
 
-    model.steps = static_cast<uint16_t>(steps > 0xFFFFu ? 0xFFFFu : steps);
+    model.steps = steps;
 
     const float cadence = m_steps.cadence();
     model.cadence = static_cast<uint16_t>(clampInt(static_cast<int>(cadence), 0, 300));
@@ -158,14 +159,15 @@ ui::Model UiBridge::buildModel(uint32_t steps) const {
     model.syncState = m_syncState;
     model.btConnected = false;
 
-    model.distanceM = static_cast<uint32_t>(model.steps) * 7u / 10u;  // 每步 0.7 m
-    model.kcal = static_cast<uint16_t>(model.steps / 30);             // 每 30 步 1 kcal
+    model.distanceM = static_cast<uint32_t>(static_cast<uint64_t>(model.steps) * 7u / 10u);
+    model.kcal = model.steps / 30;  // 每 30 步 1 kcal
     model.activeMin = m_activeMin;
 
     for (int i = 0; i < 7; ++i) {
         model.sevenDay[i] = 0;  // 历史记录由角色 F 从 RecordStore 回填
     }
-    model.sevenDay[6] = model.steps;
+    const uint32_t todaySteps = stepsAreDaily ? steps : m_steps.steps();
+    model.sevenDay[6] = static_cast<uint16_t>(std::min<uint32_t>(todaySteps, UINT16_MAX));
     return model;
 }
 

@@ -55,7 +55,7 @@ SitPhase sitPhaseFromRaw(uint8_t raw) {
     return static_cast<SitPhase>(raw);
 }
 
-bool fmtSteps(uint16_t steps, char* out, size_t n) {
+bool fmtSteps(uint32_t steps, char* out, size_t n) {
     if (!ready(out, n)) {
         return false;
     }
@@ -144,7 +144,7 @@ bool fmtDistance(uint32_t meters, char* out, size_t n) {
                 n);
 }
 
-bool fmtKcal(uint16_t kcal, char* out, size_t n) {
+bool fmtKcal(uint32_t kcal, char* out, size_t n) {
     if (!ready(out, n)) {
         return false;
     }

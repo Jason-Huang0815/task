@@ -101,7 +101,7 @@ esp_lcd_panel_handle_t rgblcd_init(void)
             },
         },
         .flags.fb_in_psram = true,                  /* 在PSRAM中分配帧缓冲区 */
-        .bounce_buffer_size_px = (rgbdev.id == 0X4384) ? 800 * 10 : 272 * 10,  /* 解决写spiflash时,抖动问题 */
+        .bounce_buffer_size_px = (rgbdev.id == 0X4384) ? 800 * 20 : 272 * 10,  /* 800x480 面板每块缓冲 20 行 */
     };
 
     esp_lcd_new_rgb_panel(&panel_config, &panel_handle);/* 创建RGB对象 */
