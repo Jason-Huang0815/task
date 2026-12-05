@@ -39,7 +39,12 @@ uint32_t hb_bsp_lcd_id(void);
 esp_err_t hb_bsp_touch_init(void);
 int hb_bsp_touch_scan(uint16_t* x, uint16_t* y);
 void hb_bsp_backlight(int on);
+void hb_bsp_i2c_scan(void);
 }
+
+/* 传感器自检与 50 Hz 采样（bringup_i2c.cpp / imu_sample.cpp） */
+extern "C" void hb_bringup_i2c_mpu(void);
+extern "C" void hb_start_imu_sampling(void);
 
 namespace {
 
@@ -154,6 +159,12 @@ extern "C" void hb_ui_start(void) {
     if (!bringup_touch()) {
         ESP_LOGW(kTag, "触摸不可用，界面仍会显示但无法操作");
     }
+
+    hb_bsp_i2c_scan();
+
+    /* 传感器：复用触摸那条总线（38/39），自检后开 50 Hz 采样任务 */
+    hb_bringup_i2c_mpu();
+    hb_start_imu_sampling();
 
     /* 装配界面 */
     static app::UiBridge bridge(bus, app.stepService(), app.sedentaryService(), app.settings());

@@ -18,9 +18,39 @@
 #include "xl9555.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "driver/i2c_master.h"
+
+/* 两条总线的句柄：myiic.c 的 I2C0(41/42)，gt9xxx.c 的 I2C1(38/39) */
+extern i2c_master_bus_handle_t bus_handle;
+extern i2c_master_bus_handle_t myiic1_bus_handle;
 
 /* lcd.c 里实现了但 lcd.h 没声明 */
 extern uint16_t lcd_panelid_read(void);
+
+/* 把触摸所在的那条总线交给传感器驱动复用（引脚 38/39，SDA=39 SCL=38） */
+void *hb_bsp_i2c1_bus(void)
+{
+    return (void *)myiic1_bus_handle;
+}
+
+/* 临时：扫描两条 I2C 总线，确认 MPU6050 挂在哪个地址上 */
+void hb_bsp_i2c_scan(void)
+{
+    i2c_master_bus_handle_t buses[2] = {bus_handle, myiic1_bus_handle};
+    const char *names[2] = {"I2C0 pin41/42", "I2C1 pin38/39"};
+    for (int k = 0; k < 2; k++) {
+        if (buses[k] == NULL) {
+            ESP_LOGI("scan", "%s: 未初始化", names[k]);
+            continue;
+        }
+        ESP_LOGI("scan", "---- %s ----", names[k]);
+        for (int addr = 0x08; addr < 0x78; addr++) {
+            if (i2c_master_probe(buses[k], addr, 30) == ESP_OK) {
+                ESP_LOGI("scan", "   应答设备 0x%02X", addr);
+            }
+        }
+    }
+}
 
 /* IO 扩展 → 面板 ID → RGB 面板 → 背光 */
 esp_lcd_panel_handle_t hb_bsp_display_init(void)
