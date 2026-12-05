@@ -20,13 +20,11 @@
  *   代价是放弃原生 USB 口，对我们这个工程没有损失。
  *
  * ★ 这套方案的前提（缺任何一条都会"突然读不到温度"）★
- *   a. sdkconfig 必须关掉 USB-Serial-JTAG 副控制台，否则 USB 外设会占住 19/20：
- *        CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
- *        # CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG is not set
- *        # CONFIG_USJ_ENABLE_USB_SERIAL_JTAG is not set
- *      （已写进受版本管理的 sdkconfig.defaults；sdkconfig 本身被 .gitignore 忽略，
- *        换机器/清缓存后请确认这三行还在）
- *   b. **原生 USB-C 那个口不能插电脑**：插上主机会驱动 19/20，I2C 立即失效。
+ *   a. 实测**不需要**关闭 USB-Serial-JTAG 副控制台，保持 sdkconfig 默认即可。
+ *      （曾按"USB 外设会占住 19/20"的推断把 CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG 关掉，
+ *        上板验证发现不关也能正常读数：没有 USB 主机接入时，USJ 驱动并不真正驱动 D-/D+
+ *        两个焊盘。那次改动已 revert，别再绕远路。）
+ *   b. **原生 USB-C 那个口不能插电脑**：插上主机会真正驱动 19/20，I2C 立即失效。
  *      烧录与看日志一律用 CH340 那个口（本机是 COM9）。
  *   c. VDD 只能接 3.3V，绝不能接 5V（模块上拉会把 I2C 电平抬到 VDD，
  *      ESP32-S3 的 IO 不耐 5V）。
@@ -45,7 +43,7 @@
  *   3) 软复位 → 等 EEPROM_BUSY → 写配置 0x0020（连续转换 15.5 ms × 8 ≈ 124 ms）→ 回读校验；
  *   4) 每 200 ms 读一次，服务层 5 点平均 ≈ 1 s 刷新一次屏幕；
  *   5) 一直报"候选脚位里没有应答"时按顺序查：3.3V 有没有 → 线是否落在候选脚上 →
- *      原生 USB 口是不是被插了线 → sdkconfig 里那三行 USB-Serial-JTAG 是不是又被改回来了。
+ *      原生 USB-C 口是不是被插了线 → 模块插针是否松动。
  */
 
 #include <atomic>

@@ -55,7 +55,7 @@
 
 | 前提 | 说明 |
 | --- | --- |
-| `sdkconfig` 关掉 USB-Serial-JTAG 副控制台 | 否则 USB 外设占住 19/20。需要的三行是 `CONFIG_ESP_CONSOLE_SECONDARY_NONE=y`、`# CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG is not set`、`# CONFIG_USJ_ENABLE_USB_SERIAL_JTAG is not set`；已写进受版本管理的 `sdkconfig.defaults`（`sdkconfig` 本身被 .gitignore 忽略，清缓存后会由 defaults 重新生成） |
+| `sdkconfig` **不需要**改 | 实测不关 USB-Serial-JTAG 也能用 19/20 当 GPIO（无 USB 主机接入时 USJ 不驱动焊盘）。当初按推断关过副控制台，验证后已 revert——**别为了腾脚去关它**，那是白丢 USB 口 |
 | **原生 USB-C 口不能插电脑** | 插上后主机会驱动 D-/D+，I2C 立即失效。烧录/看日志一律用 CH340 那个口 |
 | VDD 只能 3.3 V | 不能 5 V：模块上拉会把 I2C 电平抬到 VDD，ESP32-S3 的 IO 不耐 5 V |
 

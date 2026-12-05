@@ -68,18 +68,19 @@ TMP117 走**软件 I2C**，接在 **IO19 / IO20** 上（详见下面的决策记
 
 ### 这套接法的前提条件（缺一条就会"突然读不到温度"）
 
-1. **`sdkconfig` 必须关掉 USB-Serial-JTAG 副控制台**，否则 USB 外设会占住 19/20：
+1. **`sdkconfig` 不需要改**（这条曾被写反过，记下来避免重蹈覆辙）。
+   当初推断"USB-Serial-JTAG 会占住 19/20"，于是把副控制台关掉；上板实测发现**不关也能正常读到温度**：
 
    ```
-   CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
-   # CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG is not set
-   # CONFIG_USJ_ENABLE_USB_SERIAL_JTAG is not set
+   I (6712) temp: 自动识别到 TMP117(0x48)：SDA=19 SCL=20（第 41 组）
+   I (6937) temp: raw=3085  24.10 ℃
    ```
 
-   这三行已经写进**受版本管理**的 `sdkconfig.defaults`；`sdkconfig` 本身被 `.gitignore`
-   忽略，清缓存/换机器后会由 defaults 重新生成，但**请确认这三行还在**——
-   被谁改回 `=y`，体温就会莫名其妙全是"无应答"。
-2. **原生 USB-C 那个口不能插电脑**：插上后主机会驱动 D-/D+，I2C 立即失效。
+   原因是：没有 USB 主机接入时，USJ 驱动并不真正驱动 D-/D+ 两个焊盘，GPIO 矩阵
+   照常可以把 IO19/IO20 当普通脚用。那次 sdkconfig 改动**已 revert**，
+   `sdkconfig.defaults` 保持默认——别为了"腾脚"去关 USB-Serial-JTAG，
+   那样只会白白失去 USB 口而没有任何收益。
+2. **原生 USB-C 那个口不能插电脑**：插上后主机会真的驱动 D-/D+，I2C 立即失效。
    烧录和看日志一律用 CH340 那个口（本机 COM9）。
 3. VDD 只能 3.3 V。
 
@@ -166,7 +167,7 @@ I (xxx) temp: raw=3200  25.00 ℃（平滑 5 点，DATA_READY=1）
 
 | 现象 | 最可能原因 | 处理 |
 | --- | --- | --- |
-| 串口扫描看不到 `0x48` | 接线/供电/脚位 | 先看日志有没有 `自动识别到 TMP117(0x48)：SDA=19 SCL=20`；量 VDD 是否 3.3 V；确认线接在 IO19/IO20；模块上拉后两根线静态约 3.3 V；再确认**原生 USB-C 口没插电脑**、`sdkconfig.defaults` 里 USB-Serial-JTAG 仍是关闭的 |
+| 串口扫描看不到 `0x48` | 接线/供电/脚位 | 先看日志有没有 `自动识别到 TMP117(0x48)：SDA=19 SCL=20`；量 VDD 是否 3.3 V；确认线接在 IO19/IO20；模块上拉后两根线静态约 3.3 V；再确认**原生 USB-C 口没插电脑**（插上才会真的抢占 19/20） |
 | 扫描到 `0x48` 但 Device_ID 报错 | 那个地址上是别的芯片 | ADS1115 默认也是 0x48，拔掉或改地址 |
 | 温度恒为 `-256.00` | 读到 `0x8000` | 检查工作模式是否被配成关断；本实现会判为无效并重试 |
 | 温度好几分钟不变 | 配置没写进去（默认 8 秒一次） | 看日志的"更新周期约 124 ms"是否出现，否则看配置回读是否报错 |
