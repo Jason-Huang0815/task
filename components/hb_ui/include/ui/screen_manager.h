@@ -3,6 +3,7 @@
 #include "lvgl.h"
 #include "ui/model.h"
 #include "ui/nav_model.h"
+#include "ui/palette.h"
 #include "ui/screen.h"
 
 // 页面集装箱：持有 kPageCount 个 Screen 指针，负责装载与 180ms 淡入。
@@ -22,7 +23,7 @@ public:
     void show(PageId id, bool animate = true);
 
     /// 重建所有已注册页面的 screen 对象（切配色时用），不改变 m_active。
-    void recreateAll();
+    bool recreateAll(PaletteId id);
 
     /// 换肤后重新装载当前页（不做淡入，由调用方决定动效）。
     void reload();

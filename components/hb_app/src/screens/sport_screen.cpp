@@ -16,7 +16,7 @@ namespace {
 
 constexpr int kGoalSteps = 8000;
 constexpr int kBarW = 22;
-constexpr int kBarPitch = 46;
+constexpr int kBarPitch = 44;
 constexpr int kGoalTrackW = 340;
 
 int percentOf(uint32_t value, uint32_t total) {
@@ -31,8 +31,8 @@ int percentOf(uint32_t value, uint32_t total) {
 
 void SportScreen::onCreate(lv_obj_t* parent) {
     ui::makeLabel(parent, "今日步数", ui::textFont(), ui::Ink::Muted, 48, 72);
-    m_steps = ui::makeValue(parent, ui::clockFont(), ui::Ink::Sport, 40, 86);
-    ui::makeLabel(parent, "步", ui::textFont(), ui::Ink::Muted, 136, 172);
+    m_steps = ui::makeValue(parent, ui::clockFont(), ui::Ink::Sport, 40, 98);
+    ui::makeLabel(parent, "步", ui::textFont(), ui::Ink::Muted, 48, 216);
 
     ui::makeBar(parent, 48, 250, kGoalTrackW, 4, ui::Ink::CardBorder);
     m_goalFill = ui::makeBar(parent, 48, 250, 6, 4, ui::Ink::Sport);
@@ -45,13 +45,13 @@ void SportScreen::onCreate(lv_obj_t* parent) {
         const char* unit;
         int y;
     };
-    const Row rows[3] = {{"距离", "km", 84}, {"热量", "kcal", 180}, {"活跃", "分钟", 276}};
+    const Row rows[3] = {{"距离", "km", 64}, {"热量", "kcal", 144}, {"活跃", "分钟", 224}};
     lv_obj_t** values[3] = {&m_distance, &m_kcal, &m_active};
     for (int i = 0; i < 3; ++i) {
         ui::makeLabel(parent, rows[i].label, ui::textFont(), ui::Ink::Muted, 468, rows[i].y);
         *values[i] = ui::makeValue(parent, ui::numberFont(), ui::Ink::Text, 468, rows[i].y + 22);
         lv_obj_t* unit = ui::makeLabel(parent, rows[i].unit, ui::textFont(), ui::Ink::Muted,
-                                       596, rows[i].y + 34);
+                                       656, rows[i].y + 44);
         if (unit != nullptr) {
             lv_obj_set_width(unit, 120);
             lv_obj_set_style_text_align(unit, LV_TEXT_ALIGN_RIGHT, 0);
@@ -61,8 +61,8 @@ void SportScreen::onCreate(lv_obj_t* parent) {
         }
     }
 
-    ui::makeHairline(parent, 468, 350, 308, ui::Ink::CardBorder);
-    ui::makeLabel(parent, "最近 7 天", ui::textFont(), ui::Ink::Muted, 468, 362);
+    ui::makeHairline(parent, 468, 302, 308, ui::Ink::CardBorder);
+    ui::makeLabel(parent, "最近 7 天步数", ui::textFont(), ui::Ink::Muted, 468, 314);
     ui::makeHairline(parent, 468, kBarBaselineY, 308, ui::Ink::CardBorder);
     for (int i = 0; i < kDayCount; ++i) {
         m_day[i] = ui::makeBar(parent, 472 + i * kBarPitch, kBarBaselineY - 4, kBarW, 4,
@@ -102,19 +102,20 @@ void SportScreen::refresh(const ui::Model& model) {
     std::snprintf(line, sizeof(line), "目标 8 000 步 · 已完成 %d%%", percent);
     ui::setText(m_goalText, line);
     if (m_goalFill != nullptr) {
-        int width = (kGoalTrackW * percent) / 100;
-        if (width < 6) {
-            width = 6;
-        }
+        const int width = (kGoalTrackW * percent) / 100;
+        ui::setVisible(m_goalFill, width > 0);
         lv_obj_set_width(m_goalFill, width);
     }
 
-    std::snprintf(line, sizeof(line), "%.1f", static_cast<double>(model.distanceM) / 1000.0);
-    ui::setText(m_distance, line);
-    std::snprintf(line, sizeof(line), "%u", static_cast<unsigned>(model.kcal));
-    ui::setText(m_kcal, line);
-    std::snprintf(line, sizeof(line), "%u", static_cast<unsigned>(model.activeMin));
-    ui::setText(m_active, line);
+    if (ui::fmtDistance(model.distanceM, line, sizeof(line))) {
+        ui::setText(m_distance, line);
+    }
+    if (ui::fmtKcal(model.kcal, line, sizeof(line))) {
+        ui::setText(m_kcal, line);
+    }
+    if (ui::fmtActiveMin(model.activeMin, line, sizeof(line))) {
+        ui::setText(m_active, line);
+    }
     layoutBars(model);
 }
 

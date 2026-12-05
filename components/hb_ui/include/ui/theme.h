@@ -5,7 +5,7 @@
 #include "ui/palette.h"
 
 // 界面设计令牌：尺寸、间距、字号、动画与弹窗时长集中在这里。
-// 颜色不在这里——那部分交给 palette.h 的运行时调色板（Ink 令牌 + 5 套预设）。
+// 颜色不在这里——那部分交给 palette.h 的运行时调色板（Ink 令牌 + 6 套预设）。
 
 namespace hb::ui {
 

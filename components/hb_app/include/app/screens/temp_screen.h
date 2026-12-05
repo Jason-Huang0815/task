@@ -5,7 +5,7 @@
 // hb_ui 的公共类型在 hb::ui 里；应用层用短别名，写页面代码更省字符。
 namespace ui = hb::ui;
 
-// 体温页：左侧 112 px 当前温度 + 基线偏差；右侧 24 小时细柱趋势。
+// 体温页：当前温度与基线偏差、采样状态及 24 小时历史区。
 
 namespace app {
 
@@ -21,14 +21,10 @@ public:
     void refresh(const ui::Model& model) override;
 
 private:
-    static constexpr int kTrendBars = 24;
-    static constexpr int kTrendBaselineY = 348;
-
     lv_obj_t* m_temp = nullptr;
     lv_obj_t* m_base = nullptr;
     lv_obj_t* m_delta = nullptr;
-    lv_obj_t* m_badge = nullptr;
-    lv_obj_t* m_bar[kTrendBars] = {nullptr};
+    lv_obj_t* m_status = nullptr;
 };
 
 }  // namespace app

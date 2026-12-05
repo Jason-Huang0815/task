@@ -25,6 +25,14 @@ public:
     void next();
     void prev();
     void home();
+    bool select(PageId id) {
+        const int index = indexOf(id);
+        if (m_locked || index < 0 || index >= kPageCount) {
+            return false;
+        }
+        m_index = index;
+        return true;
+    }
 
     PageId current() const { return at(m_index); }
     int index() const { return m_index; }

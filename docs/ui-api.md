@@ -1,6 +1,6 @@
 # ESP32-S3 手环界面：API 与集成文档
 
-> **适用分支**：`feature/ui-screens`。**代码位置**：`components/hb_ui`（框架，`hb::ui`）与 `components/hb_app`（页面与装配，`hb::app`）。
+> **适用分支**：`feature/ui-screens`。**代码位置**：`components/hb_ui`（框架，`hb::ui`）与 `components/hb_app`（页面与装配，`::app`）。
 > **读者**：接线的 A、写页面的 E、做显示/触摸的 C、做持久化与整机测试的 F。
 > 本文所有签名都从代码抄出，和头文件一一对应；与现有团队文档不一致的地方集中在第 10 节。
 
@@ -61,7 +61,7 @@ main/app_main
 | `app/ui_bridge.h` | `UiBridge`：装配 + 数据转换 + 回调实现 | A 接线；F 接同步/电量 |
 | `app/screens/*.h` | 六个页面与 `AlertOverlay` | E；A 无需直接碰 |
 
-`hb_ui` 的公共类型都在 `hb::ui`，`hb_app` 在 `hb::app`。页面文件里的 `namespace ui = hb::ui;` 只是省字符，不改变命名空间。
+`hb_ui` 的公共类型都在 `hb::ui`，`hb_app` 在 `::app`。页面文件里的 `namespace ui = hb::ui;` 只是省字符，不改变命名空间。
 
 ---
 
@@ -77,14 +77,14 @@ virtual void onEvent(const hb::Event& event) {}
 virtual void refresh(const Model& model) {}
 ```
 
-一个页面 = 一块独立 screen 对象（`lv_obj_create(nullptr)`），创建后常驻；切页只做装载与淡入，不销毁重建。
+每页有独立的根屏（`lv_obj_create(nullptr)`）。普通切页保留原有控件，换肤时会重建页面的根屏与子控件。
 
 | 虚函数 | 调用时机 | 职责 | 注意 |
 | --- | --- | --- | --- |
 | `id()` | 注册与导航时 | 返回固定 `PageId` | 六个槽位固定，重复 id 会让 `addScreen` 返回 false |
-| `title()` | 编译期/调试 | 页面名 | 当前状态栏显示的是 `SitPhase` 文本，不是 title；别指望它自动上屏 |
-| `onCreate(parent)` | `addScreen → createScreen()`，仅一次 | 建卡片、标签、按钮，指针存成员 | `parent` 就是本页 screen；不要在这里读传感器、不要 `loadScreen` |
-| `onEnter()` | 目标页装载完成后 | 首帧刷新、启动本页动画 | 此时状态栏/页点/弹层已重挂到本屏，可安全访问 |
+| `title()` | 编译期/调试 | 页面名 | 当前状态栏显示 `SitPhase` 文本 |
+| `onCreate(parent)` | 注册页面及换肤重建时 | 建卡片、标签、按钮，并更新成员指针 | `parent` 是本页根屏。不要在这里读取传感器或装载屏幕 |
+| `onEnter()` | 请求装载目标根屏后 | 启动本页动画 | 早于 `UiService` 重挂状态栏、页点和弹层 |
 | `onLeave()` | 切走前，旧页仍活动 | 停动画、收起临时展开项 | **不要删控件**，页面还要回来 |
 | `onEvent(event)` | 活动屏收到每个事件（先于全局按键逻辑） | 页面局部响应（展开列表、切换子项） | 不要阻塞；返回后 `UiService` 仍会处理 `KeyShort/KeyLong/KeyVeryLong/Alert` |
 | `refresh(model)` | 活动屏每秒一次；切页后立即一次 | 只改字符串/颜色/百分比 | 不创建删除对象、不切屏、不读硬件；非活动页不会刷新 |
@@ -128,9 +128,9 @@ namespace app {
 
 void MyScreen::onCreate(lv_obj_t* parent) {
     lv_obj_t* card = ui::makeCard(parent, ui::kSafePx, ui::kContentTopPx + 20, 752, 180);
-    ui::makeLabel(card, "步数", ui::bodyFont(), ui::kColorTextMuted, 24, 18);
-    m_steps = ui::makeValue(card, ui::numberFont(), ui::kColorSport, 24, 56);
-    ui::makeLabel(card, "步", ui::bodyFont(), ui::kColorTextMuted, 260, 80);
+    ui::makeLabel(card, "步数", ui::bodyFont(), ui::Ink::Muted, 24, 18);
+    m_steps = ui::makeValue(card, ui::numberFont(), ui::Ink::Sport, 24, 56);
+    ui::makeLabel(card, "步", ui::bodyFont(), ui::Ink::Muted, 260, 80);
 }
 
 void MyScreen::refresh(const ui::Model& model) {
@@ -167,7 +167,8 @@ void MyScreen::refresh(const ui::Model& model) {
 | `Model snapshot() const` | 页面/内部 | 返回值拷贝，互斥保护 |
 | `void postEvent(const hb::Event& event)` | `UiBridge::onEvent()` | 线程安全，只入队；队列满丢最旧并计数 |
 | `void setCallbacks(const UiCallbacks& callbacks)` | `UiBridge::begin()`、页面 `setCallbacks` | 互斥保护；回调里不要再调 `setCallbacks` |
-| `NavModel& nav()` | A/E 调试 | 直接改导航会在下一帧触发切屏；建议只在 `ui_task` 用 |
+| `bool requestPage(PageId id)` | 直达指定页面，如仿真数字键 | 只在 UI 上下文调用。目标页有效、已注册且导航未锁定时更新导航，返回 `true`。目标不同于当前显示页时，由后续 `tick()` 切屏 |
+| `NavModel& nav()` | A/E 调试 | 只在 UI 上下文使用。直达页面优先用 `requestPage()` |
 | `uint32_t droppedEvents() const` | 诊断 | 队列累计丢弃数，正常应为 0 |
 | `lv_obj_t* dialogLayer() const` | `AlertOverlay::show()` | 切屏会重建，**不要缓存**这个指针 |
 | `void dismissAlert()` | 页面/弹窗按钮/倒计时结束 | 解锁导航、隐藏弹层、回调 `hideAlert`；重复调用无副作用 |
@@ -177,12 +178,15 @@ void MyScreen::refresh(const ui::Model& model) {
 顺序固定，排查时按这个顺序看：
 
 1. 排空 `EventQueue`，逐个 `handleEvent`（先给活动页 `onEvent`，再处理按键/告警）。
-2. 取 `Model` 快照；`m_brightness > 0` 时把 `model.brightness` 下发背光（长按关屏的 0 不会被覆盖）。
-3. 弹窗倒计时：每秒回调一次；归零时若为久坐则先调 `snooze`，再 `dismissAlert`。
-4. 导航变化则 `showPage(animate=true)`，重建状态栏/页点/弹层。
-5. 每 1000 ms 或 `dirty` 时 `refresh(model)` + `updateChrome(model)`。
+2. 取 `Model` 快照，调用 `updatePalette()`，在满足第 12.2 节条件时处理换肤请求。
+3. `m_brightness > 0` 时同步 `model.brightness`，保留长按关屏时的 0。
+4. 更新弹窗倒计时。归零时若为久坐则先调 `snooze`，再 `dismissAlert`。
+5. 导航变化则 `showPage(animate=true)`，重建状态栏、页点与弹层。
+6. 每 1000 ms 或 `dirty` 时调用 `refresh(model)` 和 `updateChrome(model)`。
 
-### 4.3 标准 `ui_task` 循环
+### 4.3 `ui_task` 接线示意
+
+当前 `AppController::tick()` 仍是占位。下例假定已按第 5 节接好 `UiBridge`，并确认所接 LVGL 端口支持同任务重入。
 
 ```cpp
 void ui_task(void* arg) {
@@ -210,7 +214,8 @@ UiBridge(hb::EventBus& bus, hb::StepService& steps,
 bool begin(lv_obj_t* statusHost, const ui::Port& port,
            const ui::BacklightPort& backlight);
 
-void tick(uint32_t nowMs);
+void tick(uint32_t nowMs, const ui::Model* overrideModel = nullptr,
+          uint16_t stepBonus = 0);
 void onEvent(const hb::Event& event);
 void setSyncState(uint8_t state);
 ui::UiService& ui();
@@ -220,16 +225,18 @@ ui::UiService& ui();
 | --- | --- |
 | 构造参数 `settings` | **必须**与 `StepService`/`SedentaryService` 用同一个实例，否则设置页改阈值，服务层还按旧值判定 |
 | `begin` | 保存端口 → `UiService::begin` → 注册 6 页 → 设回调 → `setModel(buildModel())` → `start()` → 创建 `AlertOverlay`（必须在 `start` 之后，弹层要挂到当前屏） |
-| `tick` | 先更新 `activeMin`（`cadence >= 30` 才累计），再 `setModel(buildModel())`，最后 `UiService::tick`。间隔 > 5 s 视为休眠，本帧不计入活跃分钟 |
+| `tick` | 先更新时间和活跃分钟计数（`cadence >= 30` 才累计，间隔 > 5 s 不计）；再设置本帧快照，最后执行 `UiService::tick(nowMs)` |
 | `onEvent` | **只做 `postEvent`**。因此可以在任意任务（EventBus 发布者线程）调用，不碰 LVGL |
 | `setSyncState` | 1 = 同步中，2 = 已同步；F 的同步任务回填。会进入下一帧 `Model.syncState` |
 | `ui()` | 逃生口，拿到底层 `UiService`；只在确实需要 `nav()`/`dialogLayer()` 时用 |
 
 `buildModel()` 的当前取值：步数/步频来自 `StepService`，久坐来自 `SedentaryService`，亮度/阈值/震动/抬腕来自 `Settings`，距离 = 步数 × 0.7 m，热量 = 步数 / 30，电量固定 100，心率/血氧/体温直接置 0 且 `*PageEnabled=false`（不造假数据，页面显示 `--`）。
 
-### A 的接线步骤
+默认 `tick(nowMs)` 使用业务服务生成的快照。传入非空 `overrideModel` 时复制整帧，直接用这份数据驱动 UI，忽略 `stepBonus`。无覆盖时，`stepBonus` 在当帧快照上累加步数并饱和至 65535，再按新步数重算 `distanceM = steps * 7 / 10`、`kcal = steps / 30` 和 `sevenDay[6] = steps`。仿真夹具负责跨帧保存覆盖快照和累积增量，桥接层只处理本次传参。服务计数与设置不受这些注入参数影响。
 
-1. `app_controller.h`：加 `hb::ui::Port`、`hb::ui::BacklightPort`、`std::unique_ptr<hb::app::UiBridge>` 三个成员。
+### A 的接线步骤（待集成）
+
+1. `app_controller.h`：加 `hb::ui::Port`、`hb::ui::BacklightPort`、`std::unique_ptr<::app::UiBridge>` 三个成员。
 2. `begin()`：设 `m_port.lock/unlock`（绑 `lvgl_port_lock(0)/unlock`）与 `m_backlight.setPct`。
 3. `begin()`：`make_unique<UiBridge>(m_bus, m_step, m_sedentary, m_settings)`，再 `begin(lv_screen_active(), m_port, m_backlight)`。
 4. `begin()`：对 8 类 UI 事件 `subscribe`，回调里只调 `m_ui->onEvent(event)`。
@@ -241,13 +248,15 @@ ui::UiService& ui();
 
 ## 6. `UiCallbacks`
 
-11 个 `std::function`，是界面唯一能“出去”的通道。页面不直接调 service。
+`UiCallbacks` 提供 13 个 `std::function`。页面通过回调委托业务操作。
 
 | 回调 | 触发场景 | 由谁实现 | 超时/未实现时 |
 | --- | --- | --- | --- |
 | `standUp()` | 久坐页「我起来了」；久坐弹窗主按钮「已起身」；跌倒弹窗主按钮「我没事」（复用） | `UiBridge`：`sedentary.onUserStandUp(nowUs())` + `publish(UserStandUp)` + `dismissAlert` | 空实现时弹窗不关，久坐 60 s 到点会自动 `snooze` 并关闭 |
 | `snooze()` | 久坐页「稍后 10 分钟」；久坐弹窗次按钮 | `UiBridge`：`sedentary.onSnooze(nowUs())` + `publish(Snooze)` + `dismissAlert` | 空实现时 60 s 到点只关闭弹窗，状态机不进入 Snoozed |
-| `syncNow()` | 设置页「同步」 | `UiBridge` 当前只置 `m_syncState = 2`；真正同步由 F 替换 | 空实现时按钮无反馈，状态仍是「待同步」 |
+| `syncNow()` | 设置页「同步」 | `UiBridge` 写入 `3`（未接入），由集成层回填实际同步状态 | 无回调时状态保持原值 |
+| `selectPalette(PaletteId id)` | 设置页点击另一主题 | `UiBridge` 调 `applyPalette(id)` | 无回调时不会提交请求 |
+| `nextPalette()` | 兼容的循环选色入口，v8 设置页未使用 | `UiBridge` 用 `nextPalette(currentPaletteId())` 计算并请求目标 | 无回调时主题保持原值 |
 | `setBrightness(int pct)` | 设置页亮度 ±10，范围 1–100 | `UiBridge`：clamp 后写 `Settings.brightness` | 空实现时数值变了、背光不变 |
 | `setThreshold(int min)` | 设置页久坐阈值 ±5，范围 10–120 | `UiBridge`：写 `Settings.thresholdMin` | 空实现时显示变、久坐判定仍用旧阈值 |
 | `setVibration(int level)` | 设置页震动强度 ±1，范围 0–3 | `UiBridge`：写 `Settings.vibrationLevel` | 空实现时数值变、马达行为不变（B 读取） |
@@ -328,7 +337,7 @@ m_backlight.setPower = [](bool on) { board_backlight_power(on); };  // 可选
 | `thresholdMin` | 分 | `Settings.thresholdMin` | 10–120 |
 | `vibrationLevel` | 档 | `Settings.vibrationLevel` | 0–3 |
 | `wristRaise` | bool | `Settings.wristRaise` | — |
-| `syncState` | 0/1/2 | `UiBridge::m_syncState` | 其他值按「待同步」；2 才会显示「已同步」 |
+| `syncState` | 0/1/2/3 | `UiBridge::m_syncState` | 1 同步中、2 已同步、3 未接入，其余显示「待同步」 |
 | `btConnected` | bool | 预留，当前恒 false | 状态栏暂未显示 |
 | `distanceM` | 米 | `steps * 7 / 10` | 显示时转 km，两位小数 |
 | `kcal` | 千卡 | `steps / 30` | — |
@@ -370,7 +379,7 @@ m_backlight.setPower = [](bool on) { board_backlight_power(on); };  // 可选
 | 文档位置 | 现文 | 建议改成 |
 | --- | --- | --- |
 | `docs/architecture.md` 第 1 节分层图 | `app["hb_app<br/>AppController · ScreenManager"]` | `ScreenManager` 在 `hb_ui`。改为 `app["hb_app<br/>AppController · UiBridge · screens"]`，并在 `ui["hb_ui<br/>…"]` 里加 `ScreenManager` |
-| `components/hb_app/screens/README.md` 第 31 行 | 「页面切换用 `lv_scr_load_anim`，180 ms」；生命周期写作 `onCreate(void* root)`，`onEnter/onLeave` 纯虚 | LVGL 9 用 `lv_screen_load_anim(screen, LV_SCR_LOAD_ANIM_FADE_ON, 180, 0, false)`，工程内统一走 `ui::compat::loadScreen(screen, animate)`；签名改为 `onCreate(lv_obj_t* parent)`，`onEnter/onLeave` 提供默认空实现 |
+| `components/hb_app/screens/README.md` 第 31 行 | 「页面切换用 `lv_scr_load_anim`，180 ms」；生命周期写作 `onCreate(void* root)`，`onEnter/onLeave` 纯虚 | LVGL 9 用 `lv_screen_load_anim(screen, LV_SCR_LOAD_ANIM_FADE_ON, kPageAnimMs, 0, false)`（`kPageAnimMs = 260`），工程内统一走 `ui::compat::loadScreen(screen, animate)`；签名改为 `onCreate(lv_obj_t* parent)`，`onEnter/onLeave` 提供默认空实现 |
 | `docs/architecture.md` ADR-004（约 175–179 行） | 「`DisplayDriver` / `TouchDriver` 抽象接口已定义，后端 TODO(P1)」 | 仓库里没有这两个头文件，也没有实现。改为：「显示/触摸不做自定义抽象层，直接由 `esp_lvgl_port` + `esp_lcd` 接入；UI 只依赖 `Port`/`BacklightPort` 与 `lv_display`/`lv_indev`」 |
 
 另外两处顺手同步，不计入上表：
@@ -402,14 +411,14 @@ m_backlight.setPower = [](bool on) { board_backlight_power(on); };  // 可选
 | 久坐阈值与 `SitState` | `SedentaryService` 与 `Alert` 发布 | **D** |
 | 设置持久化、电量、整机测试 | NVS、ADC、验收记录 | **F** |
 
-## 12. 配色与动效（新增）
+## 12. 配色与动效
 
 ### 12.1 颜色令牌：不写死十六进制
 
-`ui/palette.h` 提供 5 套预设与 `Ink` 语义令牌：
+`ui/palette.h` 提供六套预设与 `Ink` 语义令牌。主题按顺序为 `Midnight`（深夜青，默认）、`Morandi`（莫兰迪暮色）、`Cyber`（赛博紫）、`Forest`（森林墨）、`Sand`（暖沙）、`Naiwa`（奶娃）。`Count` 是枚举边界。
 
 ```cpp
-enum class PaletteId : uint8_t { Midnight, Morandi, Cyber, Forest, Sand, Count };
+enum class PaletteId : uint8_t { Midnight, Morandi, Cyber, Forest, Sand, Naiwa, Count };
 enum class Ink : uint8_t { Bg, Card, CardBorder, Text, Muted, Sport, Heart, Temp,
                            OnAccent, Track, Mask };
 
@@ -426,27 +435,20 @@ uint32_t ink(Ink token);                // 令牌 → 当前配色的 0xRRGGBB
 参数类型已从 `uint32_t` 改为 `Ink`；`setColor(obj, Ink)` 同理。
 **接口变化**：这是破坏性改动，旧代码里的 `kColorXxx` 常量已删除，改用 `Ink::Xxx`。
 
-### 12.2 `UiService::applyPalette()`
+### 12.2 `UiService::applyPalette()` 提交换肤请求
 
 ```cpp
-bool applyPalette(PaletteId id);   // 成功换肤返回 true
+bool applyPalette(PaletteId id);
 ```
 
-行为：
+- 返回 `true` 表示请求已接收。调用当下仅更新待处理目标，可以从设置页按钮的 LVGL 事件回调提交。多次提交时，以最后一次接收的请求为准。
+- 非法 ID（含 `Count`）、当前主题或告警弹窗可见时返回 `false`，不改待处理目标。
+- `tick()` 持 `Port` 锁检查待处理请求。UI 已启动、弹窗不可见、默认显示器与当前页就绪，且 LVGL 的活动根屏与当前页一致、上一屏已释放后，才开始重建。已接收的请求遇到弹窗或切页动画会继续等待。
+- `ScreenManager` 先分配所有已注册页面的新根屏，再设置配色、重建页面控件并无动画装载当前页，随后删除旧根屏。`UiService` 重挂状态栏、页点与弹层容器并刷新。保留当前页，旧根屏及子控件的指针失效。若新根屏分配失败，保留旧主题和旧页面，本次请求不会自动重试。
 
-1. 弹窗期间直接返回 `false`（遮罩透明度与卡片底色会不一致）。
-2. 先切到一块临时空白屏，避免删除"当前活动屏"（LVGL 会崩）。
-3. `setPalette(id)` → 重建六个页面对象（`Screen::recreate()`）→ 重新装载当前页。
-4. 状态栏、页点、弹层挂到新屏，文案立即刷新。
+### 12.3 设置页直接选主题
 
-### 12.3 `UiCallbacks::nextPalette`
-
-```cpp
-std::function<void()> nextPalette;  // 设置页"主题配色"行
-```
-
-`UiBridge` 已经把它接到 `m_ui.applyPalette(nextPalette(currentPaletteId()))`，
-角色 A 不需要额外接线。业务层完全无感知——配色属于界面状态，不写 NVS、不进 `Model`。
+「设置 → 主题配色」显示当前主题名，并高亮对应按钮。点选另一主题会调 `UiCallbacks::selectPalette(PaletteId)`，由 `UiBridge` 转交 `applyPalette(id)`。`nextPalette()` 仍由桥接层接线，设置页的六个按钮直接传目标 ID。配色只保存在运行中的 UI 状态里，不进 `Model` 或 NVS。`Naiwa`（奶娃）使用奶油色与绿系配色，表盘的小青蛙由不可点击的 LVGL 几何控件绘制。
 
 ### 12.4 动效 API（`ui/motion.h`）
 
@@ -468,5 +470,5 @@ void springToX(lv_obj_t* obj, int targetX, uint32_t ms, Spring kind);
 
 | 文件 | 作用 |
 | --- | --- |
-| `components/hb_ui/include/ui/palette.h` + `src/palette.cpp` | 5 套预设、令牌解析 |
+| `components/hb_ui/include/ui/palette.h` + `src/palette.cpp` | 六套预设、令牌解析 |
 | `components/hb_ui/include/ui/motion.h` + `src/motion.cpp` | 弹簧曲线、滑入、弹入、数字滚动 |

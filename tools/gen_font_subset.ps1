@@ -15,7 +15,8 @@ param(
     [string]$OutDir = "",
     [string]$CnFont = "C:\Windows\Fonts\Deng.ttf",
     [string]$NumFont = "C:\Windows\Fonts\bahnschrift.ttf",
-    [string]$SymbolFile = ""
+    [string]$SymbolFile = "",
+    [switch]$ChineseOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -93,8 +94,10 @@ Write-Host "输出目录：$OutDir"
 Invoke-LvFontConv -Font $CnFont -Size 16 -Bpp 4 -Name "hb_font_cn_16" -File "hb_font_cn_16.c"
 Invoke-LvFontConv -Font $CnFont -Size 20 -Bpp 4 -Name "hb_font_cn_20" -File "hb_font_cn_20.c"
 Invoke-LvFontConv -Font $CnFont -Size 26 -Bpp 4 -Name "hb_font_cn_26" -File "hb_font_cn_26.c"
-Invoke-LvFontConvNumbers -Font $NumFont -Size 48 -Bpp 4 -Name "hb_font_num_48" -File "hb_font_num_48.c"
-Invoke-LvFontConvNumbers -Font $NumFont -Size 112 -Bpp 2 -Name "hb_font_num_112" -File "hb_font_num_112.c"
+if (-not $ChineseOnly) {
+    Invoke-LvFontConvNumbers -Font $NumFont -Size 48 -Bpp 4 -Name "hb_font_num_48" -File "hb_font_num_48.c"
+    Invoke-LvFontConvNumbers -Font $NumFont -Size 112 -Bpp 2 -Name "hb_font_num_112" -File "hb_font_num_112.c"
+}
 
 $total = (Get-ChildItem -LiteralPath $OutDir -Filter *.c | Measure-Object -Property Length -Sum).Sum
 Write-Host ("完成：{0}，合计 {1} KB" -f $OutDir, [math]::Round($total / 1KB, 1))

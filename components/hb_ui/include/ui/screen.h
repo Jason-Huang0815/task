@@ -38,6 +38,10 @@ public:
     /// 换肤用：销毁并重建本页的 screen 对象（调用方负责重新装载）。
     void recreate();
 
+private:
+    friend class ScreenManager;
+    void populateScreen(lv_obj_t* root);
+
 protected:
     lv_obj_t* m_screen = nullptr;
 };

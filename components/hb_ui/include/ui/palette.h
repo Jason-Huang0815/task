@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-// 运行时调色板：颜色不再写死在 theme.h 里，而是由 5 套预设提供。
+// 运行时调色板：颜色不再写死在 theme.h 里，而是由 6 套预设提供。
 // 页面与控件只引用 Ink 令牌（语义色），切换配色时整屏重建即可换肤。
 
 namespace hb::ui {
@@ -14,6 +14,7 @@ enum class PaletteId : uint8_t {
     Cyber,         // 赛博紫：深紫底 + 霓虹紫
     Forest,        // 森林墨：墨绿底 + 薄荷绿
     Sand,          // 暖沙浅色：米底白卡（浅色主题）
+    Naiwa,         // 奶娃：奶油底、苔绿强调与青蛙表盘
     Count,
 };
 

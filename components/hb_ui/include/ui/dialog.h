@@ -41,7 +41,6 @@ private:
     static void onSecondaryClicked(lv_event_t* event);
 
     lv_obj_t* m_root = nullptr;   // 遮罩
-    lv_obj_t* m_card = nullptr;   // 卡片（与遮罩同级，保证画在遮罩之上）
     lv_obj_t* m_countdown = nullptr;
     std::function<void()> m_onPrimary;
     std::function<void()> m_onSecondary;

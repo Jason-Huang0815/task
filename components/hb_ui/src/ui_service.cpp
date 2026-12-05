@@ -81,6 +81,8 @@ void UiService::tick(uint32_t nowMs) {
 
     const Model snap = snapshot();
 
+    updatePalette();
+
     // 2) 背光：模型里的亮度是产品设置；用户长按关屏（0）时不被覆盖。
     if (m_brightness > 0) {
         applyBrightness(static_cast<int>(snap.brightness));
@@ -127,6 +129,10 @@ void UiService::setModel(const Model& model) {
 Model UiService::snapshot() const {
     std::lock_guard<std::mutex> guard(m_modelMutex);
     return m_model;
+}
+
+bool UiService::requestPage(PageId id) {
+    return m_screens.has(id) && m_nav.select(id);
 }
 
 void UiService::postEvent(const hb::Event& event) { m_queue.push(event); }
@@ -178,8 +184,14 @@ void UiService::handleEvent(const hb::Event& event, uint32_t nowMs) {
             break;
         case hb::EventType::UserStandUp:
         case hb::EventType::Snooze:
+            if (m_alertKind == hb::AlertKind::Sedentary) {
+                dismissAlert();
+            }
+            break;
         case hb::EventType::AlertTimeout:
-            dismissAlert();
+            if (event.alert == m_alertKind) {
+                dismissAlert();
+            }
             break;
         default:
             break;
@@ -187,8 +199,14 @@ void UiService::handleEvent(const hb::Event& event, uint32_t nowMs) {
 }
 
 void UiService::openAlert(hb::AlertKind kind, int value, uint32_t nowMs) {
-    if (m_dialogVisible || m_dialogLayer == nullptr) {
+    if (m_dialogLayer == nullptr) {
         return;
+    }
+    if (m_dialogVisible) {
+        if (kind != hb::AlertKind::Fall || m_alertKind != hb::AlertKind::Sedentary) {
+            return;
+        }
+        dismissAlert();
     }
     const int seconds = kind == hb::AlertKind::Fall ? kFallSec : kSnoozeSec;
     m_dialogVisible = true;
@@ -258,7 +276,7 @@ void UiService::attachChrome(lv_obj_t* host) {
     }
     m_statusBatteryIcon = makeBattery(m_statusBar, percentX - kBatteryW - 8, 17, Ink::Muted,
                                       Ink::Sport);
-    makeHairline(host, 0, kStatusBarPx, kScreenWidth, Ink::CardBorder);
+    makeHairline(m_statusBar, 0, kStatusBarPx - 1, kScreenWidth, Ink::CardBorder);
 
     // 页点栏：6 条短横（12×3），当前页是一条更长的滑块
     m_dotsBar = lv_obj_create(host);
@@ -375,37 +393,40 @@ void UiService::syncDots(int index, bool animate) {
 }
 
 bool UiService::applyPalette(PaletteId id) {
-    if (id == currentPaletteId()) {
+    if (id >= PaletteId::Count || id == currentPaletteId() || m_dialogVisible) {
         return false;
     }
-    if (m_dialogVisible) {
-        return false;  // 弹窗期间换肤会让遮罩与卡片底色对不上，先不换
+    m_pendingPalette = id;
+    return true;
+}
+
+void UiService::updatePalette() {
+    if (m_pendingPalette == PaletteId::Count || m_dialogVisible || !m_started) {
+        return;
     }
-    // 先切到一块临时空白屏：LVGL 不允许删除"当前活动屏"，否则后面重建时会崩。
-    lv_obj_t* scratch = lv_obj_create(nullptr);
-    if (scratch != nullptr) {
-        lv_obj_remove_style(scratch, nullptr, 0);
-        lv_obj_set_size(scratch, kScreenWidth, kScreenHeight);
-        lv_obj_set_style_bg_color(scratch, lv_color_hex(ink(Ink::Bg)), 0);
-        lv_obj_set_style_bg_opa(scratch, LV_OPA_COVER, 0);
-        lv_screen_load(scratch);
+    auto* display = lv_display_get_default();
+    const Screen* current = m_screens.activeScreen();
+    if (display == nullptr || current == nullptr ||
+        lv_display_get_screen_active(display) != current->screen() ||
+        lv_display_get_screen_prev(display) != nullptr) {
+        return;
     }
-    detachChrome();
-    setPalette(id);
-    m_screens.recreateAll();
-    m_screens.reload();
+    const PaletteId id = m_pendingPalette;
+    m_pendingPalette = PaletteId::Count;
+    if (!m_screens.recreateAll(id)) {
+        return;
+    }
+    // 旧屏及其状态栏已被删除，先清空借用的控件指针。
+    m_statusBar = nullptr;
+    m_dotsBar = nullptr;
+    m_dialogLayer = nullptr;
     Screen* active = m_screens.activeScreen();
     attachChrome(active != nullptr ? active->screen() : nullptr);
     const Model snap = snapshot();
     updateChrome(snap);
     syncDots(static_cast<int>(m_screens.active()), false);
     m_screens.refresh(snap);
-    if (scratch != nullptr) {
-        lv_obj_delete(scratch);
-    }
-    // 换肤后不做整屏位移/透明度动画：screen 对象不是普通容器，直接用遮罩淡入更稳。
     m_dirty = true;
-    return true;
 }
 
 void UiService::applyBrightness(int pct) {

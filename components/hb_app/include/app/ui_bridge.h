@@ -36,7 +36,7 @@ public:
     bool begin(lv_obj_t* statusHost, const ui::Port& port, const ui::BacklightPort& backlight);
 
     /// ui_task 里每帧调用：先刷新模型再驱动界面。
-    void tick(uint32_t nowMs);
+    void tick(uint32_t nowMs, const ui::Model* overrideModel = nullptr, uint16_t stepBonus = 0);
 
     /// 业务层事件入口（键盘、告警、佩戴状态……），转投界面队列。
     void onEvent(const hb::Event& event);
@@ -68,6 +68,7 @@ private:
     app::SettingsScreen m_settingsPage;
 
     uint8_t m_syncState = 0;
+    int64_t m_actionNowUs = 0;
     uint32_t m_lastTickMs = 0;
     uint32_t m_activeMs = 0;
     uint16_t m_activeMin = 0;

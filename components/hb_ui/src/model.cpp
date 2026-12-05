@@ -182,6 +182,8 @@ bool fmtSync(uint8_t state, char* out, size_t n) {
         text = "同步中";
     } else if (state == 2) {
         text = "已同步";
+    } else if (state == 3) {
+        text = "未接入";
     }
     return fits(std::snprintf(out, n, "%s", text), n);
 }
