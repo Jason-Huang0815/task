@@ -23,6 +23,7 @@
 #include "freertos/task.h"
 
 #include "esp_lcd_panel_ops.h"
+#include "esp_lcd_panel_rgb.h"
 #include "esp_lcd_types.h"
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
@@ -40,6 +41,7 @@ esp_err_t hb_bsp_touch_init(void);
 int hb_bsp_touch_scan(uint16_t* x, uint16_t* y);
 void hb_bsp_backlight(int on);
 void hb_bsp_i2c_scan(void);
+void hb_bsp_paint_bars(void* panel_handle);
 }
 
 /* 传感器自检与 50 Hz 采样（bringup_i2c.cpp / imu_sample.cpp） */
@@ -52,6 +54,8 @@ constexpr const char* kTag = "ui_port";
 
 constexpr uint32_t kHres = 800;
 constexpr uint32_t kVres = 480;
+/* 分带渲染：每次刷 40 行，写 PSRAM 的量小，屏幕 DMA 不会被拖慢 */
+constexpr uint32_t kLinesPerChunk = 40;
 
 /* 触摸：把 BSP 的扫描结果转成 LVGL 的按下/松开事件 */
 void touch_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
@@ -68,6 +72,20 @@ void touch_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 }
 
+/* 刷屏：LVGL 直接画在屏幕唯一的帧缓冲上。
+ * 这里把同一块地址交回驱动，目的只有一个——让驱动做 PSRAM 缓存写回；
+ * 因为地址就是它自己的帧缓冲，驱动不会拷贝、也不会切换/重启发送。 */
+uint32_t g_flush_count = 0;  /* 临时统计：每秒刷了多少次 */
+
+void lvgl_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
+    (void)area;
+    auto* panel = static_cast<esp_lcd_panel_handle_t>(lv_display_get_user_data(disp));
+    esp_lcd_panel_draw_bitmap(panel, 0, 0, static_cast<int>(kHres), static_cast<int>(kVres),
+                              px_map);
+    ++g_flush_count;
+    lv_display_flush_ready(disp);
+}
+
 bool bringup_display() {
     esp_lcd_panel_handle_t panel = hb_bsp_display_init();
     if (panel == nullptr) {
@@ -75,6 +93,14 @@ bool bringup_display() {
         return false;
     }
     ESP_LOGI(kTag, "面板 ID: 0x%04X", (unsigned)hb_bsp_lcd_id());
+
+    void* fb0 = nullptr;
+    void* fb1 = nullptr;
+    const esp_err_t fb_err = esp_lcd_rgb_panel_get_frame_buffer(panel, 2, &fb0, &fb1);
+    if (fb_err != ESP_OK || fb0 == nullptr || fb1 == nullptr) {
+        ESP_LOGE(kTag, "取帧缓冲失败: %s", esp_err_to_name(fb_err));
+        return false;
+    }
 
     const lvgl_port_cfg_t port_cfg = {
         .task_priority = 4,
@@ -89,39 +115,20 @@ bool bringup_display() {
         return false;
     }
 
-    const lvgl_port_display_cfg_t disp_cfg = {
-        .io_handle = nullptr,
-        .panel_handle = panel,
-        .control_handle = nullptr,
-        .buffer_size = kHres * 60,   /* 分带渲染：60 行一条，省 PSRAM */
-        .double_buffer = true,
-        .trans_size = 0,
-        .hres = kHres,
-        .vres = kVres,
-        .monochrome = false,
-        .rotation = {.swap_xy = false, .mirror_x = false, .mirror_y = false},
-        .rounder_cb = nullptr,
-        .color_format = LV_COLOR_FORMAT_RGB565,
-        .flags = {.buff_dma = false,
-                  .buff_spiram = true,
-                  .sw_rotate = false,
-                  .swap_bytes = false,
-                  .full_refresh = false,
-                  .direct_mode = false},
-    };
-    /* 面板本身用的是 bounce buffer（rgblcd.c 里 bounce_buffer_size_px=800*10），
-       所以这里必须 bb_mode=true；avoid_tearing 需要面板 2 个 fb 全部交给 LVGL，
-       与 bounce buffer 模式不能同时用。 */
-    const lvgl_port_display_rgb_cfg_t rgb_cfg = {
-        .flags = {.bb_mode = true, .avoid_tearing = false},
-    };
-
-    if (lvgl_port_add_disp_rgb(&disp_cfg, &rgb_cfg) == nullptr) {
-        ESP_LOGE(kTag, "注册显示设备失败");
+    if (!lvgl_port_lock(0)) {
         return false;
     }
+    lv_display_t* disp =
+        lv_display_create(static_cast<int32_t>(kHres), static_cast<int32_t>(kVres));
+    lv_display_set_user_data(disp, panel);
+    lv_display_set_flush_cb(disp, lvgl_flush_cb);
+    lv_display_set_buffers(disp, fb0, fb1,
+                           static_cast<uint32_t>(kHres * kVres * sizeof(lv_color_t)),
+                           LV_DISPLAY_RENDER_MODE_FULL);
+    lvgl_port_unlock();
 
-    ESP_LOGI(kTag, "显示设备就绪 %ux%u", (unsigned)kHres, (unsigned)kVres);
+    ESP_LOGI(kTag, "显示设备就绪 %ux%u (整屏重绘+双帧缓冲, fb0=%p fb1=%p)", (unsigned)kHres,
+             (unsigned)kVres, fb0, fb1);
     return true;
 }
 
@@ -190,10 +197,21 @@ extern "C" void hb_ui_start(void) {
     ESP_LOGI(kTag, "界面已启动");
 
     /* 刷新任务：UiBridge::tick 内部已按 port 加锁，这里不能再套锁 */
+    uint32_t last_report = 0;
+    uint32_t last_count = 0;
     while (true) {
         const uint32_t now_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
         bridge.tick(now_ms);
         app.tick();
+
+        /* 临时：每 2 秒报一次真实刷屏频率 */
+        if (now_ms - last_report >= 2000u) {
+            const uint32_t cur = g_flush_count;
+            const uint32_t hz = (cur - last_count) / 2u;
+            ESP_LOGI(kTag, "刷屏频率约 %u 次/秒", (unsigned)hz);
+            last_count = cur;
+            last_report = now_ms;
+        }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }

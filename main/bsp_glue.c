@@ -19,6 +19,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "driver/i2c_master.h"
+#include "esp_lcd_panel_rgb.h"
 
 /* 两条总线的句柄：myiic.c 的 I2C0(41/42)，gt9xxx.c 的 I2C1(38/39) */
 extern i2c_master_bus_handle_t bus_handle;
@@ -26,6 +27,32 @@ extern i2c_master_bus_handle_t myiic1_bus_handle;
 
 /* lcd.c 里实现了但 lcd.h 没声明 */
 extern uint16_t lcd_panelid_read(void);
+
+/* 临时诊断：不经过 LVGL，直接往帧缓冲写一次彩条 */
+void hb_bsp_paint_bars(void *panel_handle)
+{
+    void *fb0 = NULL;
+    void *fb1 = NULL;
+    const esp_err_t err = esp_lcd_rgb_panel_get_frame_buffer(
+        (esp_lcd_panel_handle_t)panel_handle, 2, &fb0, &fb1);
+    if (err != ESP_OK || fb0 == NULL) {
+        ESP_LOGE("bars", "取帧缓冲失败: %s", esp_err_to_name(err));
+        return;
+    }
+
+    const int w = 800;
+    const int h = 480;
+    uint16_t *p = (uint16_t *)fb0;
+    static const uint16_t colors[8] = {
+        0xF800, 0x07E0, 0x001F, 0xFFE0, 0xF81F, 0x07FF, 0xFFFF, 0x0000,
+    };
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            p[y * w + x] = colors[(x * 8) / w];
+        }
+    }
+    ESP_LOGI("bars", "彩条已写入 fb0=%p fb1=%p", fb0, fb1);
+}
 
 /* 把触摸所在的那条总线交给传感器驱动复用（引脚 38/39，SDA=39 SCL=38） */
 void *hb_bsp_i2c1_bus(void)

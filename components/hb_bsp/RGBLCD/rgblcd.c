@@ -55,7 +55,7 @@ esp_lcd_panel_handle_t rgblcd_init(void)
         rgbdev.vsw      = 3;                    /* 垂直同步宽度 */
         rgbdev.vbp      = 32;                   /* 垂直后廊 */
         rgbdev.vfp      = 13;                   /* 垂直前廊 */
-        rgbdev.pclk_hz  = 20 * 1000 * 1000;     /* 设置像素时钟 20Mhz */
+        rgbdev.pclk_hz  = 20 * 1000 * 1000;     /* 像素时钟 20MHz（正点原子原厂参数） */
     }
     // else if (rgbdev.id == 0x7084)               /* ATK-MD0700R-800480 */
     // {
@@ -72,7 +72,7 @@ esp_lcd_panel_handle_t rgblcd_init(void)
 
     /* 配置RGB参数 */
     esp_lcd_rgb_panel_config_t panel_config = {     /* RGBLCD配置结构体 */
-        .num_fbs            = 2,                    /* 缓存区数量 */
+        .num_fbs            = 2,                    /* 两块帧缓冲，画面与绘制互不干扰 */
         .data_width         = 16,                   /* 数据宽度为16位 */
         .psram_trans_align  = 64,                   /* 在PSRAM中分配的缓冲区的对齐 */
         .clk_src            = LCD_CLK_SRC_DEFAULT,  /* RGBLCD外设时钟源 */
