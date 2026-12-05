@@ -84,7 +84,7 @@ bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
     m_sedentaryPage.setCallbacks(callbacks);
     m_settingsPage.setCallbacks(callbacks);
 
-    m_ui.setModel(buildModel(m_steps.steps()));
+    m_ui.setModel(buildModel(m_steps.steps(), 0, false));
     m_ui.start();  // 首次装载首页会重建状态栏与弹层，因此弹层绑定放在 start 之后
 
     m_overlay.create(&m_ui);
@@ -93,10 +93,14 @@ bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
 }
 
 void UiBridge::tick(uint32_t nowMs) {
-    tick(nowMs, m_steps.steps());
+    tick(nowMs, m_steps.steps(), 0, false);
 }
 
 void UiBridge::tick(uint32_t nowMs, uint32_t steps) {
+    tick(nowMs, steps, 0, false);
+}
+
+void UiBridge::tick(uint32_t nowMs, uint32_t steps, int32_t tempX100, bool tempValid) {
     uint32_t deltaMs = nowMs - m_lastTickMs;
     m_lastTickMs = nowMs;
     if (deltaMs > kMaxTickGapMs) {
@@ -111,7 +115,7 @@ void UiBridge::tick(uint32_t nowMs, uint32_t steps) {
             }
         }
     }
-    m_ui.setModel(buildModel(steps));
+    m_ui.setModel(buildModel(steps, tempX100, tempValid));
     m_ui.tick(nowMs);
 }
 
@@ -119,7 +123,7 @@ void UiBridge::onEvent(const hb::Event& event) { m_ui.postEvent(event); }
 
 void UiBridge::setSyncState(uint8_t state) { m_syncState = state; }
 
-ui::Model UiBridge::buildModel(uint32_t steps) const {
+ui::Model UiBridge::buildModel(uint32_t steps, int32_t tempX100, bool tempValid) const {
     ui::Model model;
     model.epochSec = static_cast<uint32_t>(std::time(nullptr));
 
@@ -128,15 +132,20 @@ ui::Model UiBridge::buildModel(uint32_t steps) const {
     const float cadence = m_steps.cadence();
     model.cadence = static_cast<uint16_t>(clampInt(static_cast<int>(cadence), 0, 300));
 
-    // 心率 / 血氧 / 体温：传感器由角色 F 接入，这里不做假数据。
+    // 心率 / 血氧：传感器还没接入，这里不做假数据。
     model.hr = 0;
     model.spo2 = 0;
-    model.tempX100 = 0;
     model.hrPageEnabled = false;
-    model.tempPageEnabled = false;
     model.hrValid = false;
     model.spo2Valid = false;
-    model.tempValid = false;
+
+    // 体温：由 temp_sample.cpp 的 TMP117 任务采样，这里只做裁剪与有效性透传。
+    // 没接传感器时 tempValid=false，体温页与表盘显示 "--"，体温页带"未启用"角标。
+    model.tempX100 = static_cast<int16_t>(clampInt(static_cast<int>(tempX100), -4000, 15000));
+    model.tempValid = tempValid;
+    model.tempPageEnabled = tempValid;
+    // 基线固定在 36.50 ℃（腋温/核心温口径）；个体基线留到 P5 用 NVS 记录后再做。
+    // 所以贴腕测量时"较基线"会是负值——那是皮肤温度与核心温度的客观差值，不是故障。
     model.tempBaselineX100 = kTempBaselineX100;
 
     const hb::SitState state = m_sedentary.state();

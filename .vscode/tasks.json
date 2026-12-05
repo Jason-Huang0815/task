@@ -1,7 +1,8 @@
 {
   // host:*  纯 C++ 逻辑测试（不需要 ESP-IDF，也不需要 LVGL）
   // sim:*   PC 端界面仿真（LVGL 离屏渲染 + Win32 窗口，不需要 ESP-IDF）
-  // idf:*   固件构建与烧录（需要 ESP-IDF，命令行激活脚本写死在本机 v5.4.4）
+  // idf:*   固件构建与烧录（需要 ESP-IDF；下面优先用本机的 D:\study\esp\idf-env.ps1，
+  //         找不到时请把路径改成你自己的 ESP-IDF 激活脚本）
   "version": "2.0.0",
   "tasks": [
     {
@@ -65,7 +66,7 @@
       "args": [
         "-NoProfile",
         "-Command",
-        ". 'C:\\Espressif\\tools\\Microsoft.v5.4.4.PowerShell_profile.ps1'; idf.py build"
+        "if (Test-Path 'D:\\study\\esp\\idf-env.ps1') { . 'D:\\study\\esp\\idf-env.ps1' } else { Write-Warning 'IDF 激活脚本不存在，请改成你自己的路径' }; idf.py build"
       ],
       "options": { "cwd": "${workspaceFolder}" },
       "group": "build",
@@ -79,7 +80,7 @@
       "args": [
         "-NoProfile",
         "-Command",
-        ". 'C:\\Espressif\\tools\\Microsoft.v5.4.4.PowerShell_profile.ps1'; idf.py -p ${input:port} flash monitor"
+        "if (Test-Path 'D:\\study\\esp\\idf-env.ps1') { . 'D:\\study\\esp\\idf-env.ps1' } else { Write-Warning 'IDF 激活脚本不存在，请改成你自己的路径' }; idf.py -p ${input:port} flash monitor"
       ],
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": [],

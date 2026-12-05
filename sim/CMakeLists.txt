@@ -77,6 +77,7 @@ set(HB_SERVICE_SRC
     "${REPO_ROOT}/components/hb_service/src/event_bus.cpp"
     "${REPO_ROOT}/components/hb_service/src/step_service.cpp"
     "${REPO_ROOT}/components/hb_service/src/sedentary_service.cpp"
+    "${REPO_ROOT}/components/hb_service/src/temp_service.cpp"
 )
 
 # 字体：生成过就编进去；没生成也能跑，只是中文回落默认字体（场景测试会报出来）。

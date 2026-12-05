@@ -9,6 +9,7 @@ add_library(hb_service STATIC
     "${TASK_ROOT}/components/hb_service/src/event_bus.cpp"
     "${TASK_ROOT}/components/hb_service/src/step_service.cpp"
     "${TASK_ROOT}/components/hb_service/src/sedentary_service.cpp"
+    "${TASK_ROOT}/components/hb_service/src/temp_service.cpp"
 )
 target_include_directories(hb_service PUBLIC "${TASK_ROOT}/components/hb_service/include")
 target_link_libraries(hb_service PUBLIC hb_common)
@@ -19,6 +20,7 @@ add_executable(task_tests
     test_event_bus.cpp
     test_step.cpp
     test_sedentary.cpp
+    test_temp.cpp
 )
 target_link_libraries(task_tests PRIVATE hb_service)
 target_include_directories(task_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

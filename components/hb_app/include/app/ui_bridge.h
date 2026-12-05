@@ -39,6 +39,9 @@ public:
     void tick(uint32_t nowMs);
     /// 使用板载计步器发布的累计步数刷新界面。
     void tick(uint32_t nowMs, uint32_t steps);
+    /// 再把温度传感器的读数一起交给界面：tempX100 单位 ℃×100，
+    /// tempValid 为 false 时体温页显示 "--" 与"未启用"角标。
+    void tick(uint32_t nowMs, uint32_t steps, int32_t tempX100, bool tempValid);
 
     /// 业务层事件入口（键盘、告警、佩戴状态……），转投界面队列。
     void onEvent(const hb::Event& event);
@@ -49,7 +52,7 @@ public:
     ui::UiService& ui() { return m_ui; }
 
 private:
-    ui::Model buildModel(uint32_t steps) const;
+    ui::Model buildModel(uint32_t steps, int32_t tempX100, bool tempValid) const;
     ui::UiCallbacks makeCallbacks();
     void publish(hb::EventType type, int32_t value, hb::AlertKind alert = hb::AlertKind::None);
 

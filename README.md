@@ -63,7 +63,8 @@
 | 主机侧构建（CMake + CTest） | ✅ 可用 | 不需要开发板，秒级回归 |
 | `hb_common` 数据类型 / 事件 / 设置 / 接口 | ✅ 已实现 | 无任何 IDF、LVGL 依赖 |
 | `EventBus` / `StepService` / `SedentaryService` | ✅ 已实现 | 带单元测试，可直接调参 |
-| `I2CBus` / MPU6050 / MAX30102 / TMP117 | ✅ 骨架代码 | 寄存器值需按实物手册复核 |
+| `I2CBus` / MPU6050 / MAX30102 | ✅ 骨架代码 | 寄存器值需按实物手册复核 |
+| TMP117 体温 + 屏幕显示 | ✅ 已接通 | 5 Hz 采样、5 点平均，接线与验证见 [docs/temp-integration.md](docs/temp-integration.md) |
 | 显示 / 触摸 / LVGL 六页面 | 已接入 RGB 屏和触摸 | 联调固件见 `main/ui_port.cpp`，课程框架见 `firmware/health-band/` |
 | `SensorHub` / `RecordStore` / 同步 / 看门狗 | ⏳ TODO(P2/P5) | 见 `docs/architecture.md` 路线图 |
 | Qt PC 端 | ⏳ 选做(P6) | 不在本仓库内 |

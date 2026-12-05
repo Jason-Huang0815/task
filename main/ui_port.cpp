@@ -48,6 +48,14 @@ void hb_bsp_paint_bars(void* panel_handle);
 /* 传感器自检与 50 Hz 采样（bringup_i2c.cpp / imu_sample.cpp） */
 extern "C" void hb_bringup_i2c_mpu(void);
 extern "C" void hb_start_imu_sampling(void);
+/* 计步器累计步数：imu_sample.cpp 里 50 Hz 任务算好后放在这里，
+   UiBridge 每次 tick 取一次。不传这个值，界面上的步数会一直停在 0。 */
+extern "C" uint32_t hb_imu_steps(void);
+
+/* 温度传感器 TMP117 的采样任务（temp_sample.cpp） */
+extern "C" void hb_start_temp_sampling(void);
+extern "C" int32_t hb_temp_x100(void);
+extern "C" bool hb_temp_valid(void);
 
 namespace {
 
@@ -198,6 +206,9 @@ extern "C" void hb_ui_start(void) {
     hb_bringup_i2c_mpu();
     hb_start_imu_sampling();
 
+    /* 温度传感器挂同一条总线：1 Hz 出数，经 UiBridge 送到表盘与体温页 */
+    hb_start_temp_sampling();
+
     /* 装配界面 */
     static app::UiBridge bridge(bus, app.stepService(), app.sedentaryService(), app.settings());
 
@@ -226,7 +237,9 @@ extern "C" void hb_ui_start(void) {
     uint32_t last_count = 0;
     while (true) {
         const uint32_t now_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
-        bridge.tick(now_ms);
+/* 步数与体温都由采样任务放在原子量里，这里每 20 ms 取一次注入界面：
+           步数从 imu_sample.cpp 取，体温从 temp_sample.cpp 取。 */
+        bridge.tick(now_ms, hb_imu_steps(), hb_temp_x100(), hb_temp_valid());
         app.tick();
 
         /* 临时：每 2 秒报一次真实刷屏频率 */

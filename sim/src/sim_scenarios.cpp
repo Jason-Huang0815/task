@@ -212,6 +212,51 @@ void scenarioModelRender(sim::Fixture& fixture, sim::Checks& checks) {
     checks.expect(captureFinal(fixture, "s5_heart_disabled"), "截图 s5_heart_disabled.png 已写出");
 }
 
+// 8.5 体温链路：TMP117 读数接进模型后，体温页与表盘都要显示出数字
+//     （对应 docs/temp-integration.md；这组断言跑在真实控件上，不接开发板）
+void scenarioTempDisplay(sim::Fixture& fixture, sim::Checks& checks) {
+    toHome(fixture);
+
+    // 模拟 temp_sample.cpp 交上来的一帧：33.40 ℃（贴合实测的皮肤温度），有效
+    // 故意不取 36.5：那会和"基线 36.50 ℃"这行文案撞上，断言就失去意义了
+    hb::ui::Model model = fixture.ui().snapshot();
+    model.tempX100 = 3340;
+    model.tempValid = true;
+    model.tempPageEnabled = true;
+    model.tempBaselineX100 = 3650;
+    fixture.setModel(model);
+    fixture.advance(1000);
+
+    // 表盘上的"体温"卡片也要跟着变
+    checks.expect(fixture.hasText("33.4"), "表盘体温卡片显示 33.4");
+    checks.expect(fixture.capture("s6_watch_temp"), "截图 s6_watch_temp.png 已写出");
+
+    // 表盘 → 运动 → 心率 → 体温
+    for (int i = 0; i < 3; ++i) {
+        fixture.publish(hb::EventType::KeyShort);
+        fixture.step();
+    }
+    checks.expect(fixture.nav().current() == PageId::Temp, "三次短按后停在体温页");
+    checks.expect(fixture.hasText("33.4"), "体温页大数字显示 33.4");
+    checks.expect(fixture.hasText("基线"), "体温页显示了基线行");
+    if (!fixture.hasText("33.4")) {
+        std::printf("[debug] temp labels: %s\n", fixture.labels().c_str());
+    }
+    checks.expect(fixture.capture("s7_temp_live"), "截图 s7_temp_live.png 已写出");
+
+    // 传感器掉线（或还没插）：数字回落到 "--"，并出现"未启用"角标
+    model = fixture.ui().snapshot();
+    model.tempValid = false;
+    model.tempPageEnabled = false;
+    fixture.setModel(model);
+    fixture.advance(1000);
+    checks.expect(!fixture.hasText("33.4"), "体温无效后不再显示旧数字");
+    checks.expect(fixture.hasText("未启用"), "体温页出现“未启用”角标");
+    checks.expect(fixture.capture("s8_temp_disabled"), "截图 s8_temp_disabled.png 已写出");
+
+    toHome(fixture);
+}
+
 // 9. 事件风暴：队列满时丢最旧，不崩、不卡死
 void scenarioEventStorm(sim::Fixture& fixture, sim::Checks& checks) {
     toHome(fixture);
@@ -442,6 +487,7 @@ int main() {
     scenarioSnooze(fixture, checks);
     scenarioFallTimeout(fixture, checks);
     scenarioModelRender(fixture, checks);
+    scenarioTempDisplay(fixture, checks);
     scenarioEventStorm(fixture, checks);
     scenarioPalette(fixture, checks);
     scenarioFonts(fixture, checks);
