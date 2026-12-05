@@ -94,10 +94,12 @@ bool Mpu6050::read(ImuFrame& frame) {
         return false;
     }
 
-    /* 扣除零偏。未校准时 m_bias 全为 0，行为与校准前一致。 */
-    frame.ax -= m_bias.ax;
-    frame.ay -= m_bias.ay;
-    frame.az -= m_bias.az;
+    /* 陀螺扣零偏；加速度只做模长归一化（姿态无关）。
+ * 未校准时 m_accelScale = 1、m_bias 全 0，行为与校准前一致。 */
+    const float scale = m_bias.accelScale;
+    frame.ax *= scale;
+    frame.ay *= scale;
+    frame.az *= scale;
     frame.gx -= m_bias.gx;
     frame.gy -= m_bias.gy;
     frame.gz -= m_bias.gz;
@@ -154,27 +156,32 @@ bool Mpu6050::calibrate(uint16_t samples, uint16_t intervalMs) {
     const float tiltDeg =
         std::acos(std::fmin(1.0f, raw.az / (norm > 1e-6f ? norm : 1.0f))) * 180.0f / 3.14159265f;
 
-    ESP_LOGI(kTag, "calibrate: %u frames, |a| = %.4f g, 与 z 轴夹角 %.1f deg", good, norm, tiltDeg);
+    ESP_LOGI(kTag, "calibrate: %u frames, |a| = %.4f g, 重力与 z 轴夹角 %.1f deg (仅供参考，不参与补偿)",
+             good, norm, tiltDeg);
 
     if (norm < 0.85f || norm > 1.15f) {
-        ESP_LOGW(kTag, "calibrate: |a| 偏离 1 g 太多，板子可能没放平或校准时在动，结果不可信");
+        ESP_LOGW(kTag, "calibrate: |a| 偏离 1 g 太多，校准时可能在动或芯片异常");
         return false;
     }
 
-    /* 陀螺：静止真值为 0，均值即零偏 */
+    /* 陀螺：静止真值为 0，均值即零偏（与姿态无关，可直接扣） */
     m_bias.gx = raw.gx;
     m_bias.gy = raw.gy;
     m_bias.gz = raw.gz;
 
-    /* 加速度：静止真值为 (0, 0, 1) g */
+    /* 加速度：设备姿态不定（戴在手腕上会一直变），绝不能按轴扣零偏。
+     * 只把静止时的模长归一化到 1 g，方向信息原样保留。 */
     m_bias.ax = raw.ax;
     m_bias.ay = raw.ay;
-    m_bias.az = raw.az - 1.0f;
+    m_bias.az = raw.az;
+    m_bias.restNorm = norm;
+    m_bias.accelScale = 1.0f / norm;
 
     m_calibrated = true;
 
     ESP_LOGI(kTag, "  陀螺零偏: gx=%+.3f gy=%+.3f gz=%+.3f deg/s", m_bias.gx, m_bias.gy, m_bias.gz);
-    ESP_LOGI(kTag, "  加计零偏: ax=%+.4f ay=%+.4f az=%+.4f g", m_bias.ax, m_bias.ay, m_bias.az);
+    ESP_LOGI(kTag, "  加计静止均值: ax=%+.3f ay=%+.3f az=%+.3f g", m_bias.ax, m_bias.ay, m_bias.az);
+    ESP_LOGI(kTag, "  加计模长缩放: x%.4f (|a| %.4f -> 1.0000)", m_bias.accelScale, m_bias.restNorm);
     return true;
 }
 

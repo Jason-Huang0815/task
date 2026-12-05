@@ -1,17 +1,19 @@
 /**
  * @file    imu_sample.cpp
- * @brief   50 Hz 连续采样 MPU6050，按 CSV 格式输出，便于存文件后分析
+ * @brief   50 Hz 连续采样 MPU6050，边采边算步数
  *
  * 输出格式（每行一个样本，单位：g 和 deg/s）：
- *   imu: t_ms,ax,ay,az,gx,gy,gz
+ *   imu:  t_ms,ax,ay,az,gx,gy,gz      ← 原始数据，便于存文件后离线分析
+ *   step: steps=N cadence=M           ← 每确认一步打印一行
  *
- * 用法：开机后等 3 秒开始，采 20 秒自动停止。想重新采就按板子上的 RST。
- *   3 秒延迟是给原生 USB 口留出重新枚举的时间，否则日志开头会丢。
+ * 计步在板子上完成（hb::StepDetector），不依赖电脑。
+ * 用法：开机后等 3 秒开始；按 RST 重新校准并清零步数。
  */
 
 #include <cstdint>
 
 #include "driver/mpu6050.h"
+#include "driver/step_detector.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -50,8 +52,11 @@ void sampleTask(void*) {
         ESP_LOGW(kTag, "校准失败，使用原始数据（零偏未扣除）");
     }
 
-    ESP_LOGI(kTag, "START 50Hz (连续采样，不再停止)");
+    ESP_LOGI(kTag, "START 50Hz (连续采样 + 板载计步)");
     ESP_LOGI(kTag, "t_ms,ax,ay,az,gx,gy,gz");
+
+    /* 板载计步器：参数即 5×100 步标定的那套（见 StepParams 默认值） */
+    hb::StepDetector steps;
 
     const int64_t t0 = esp_timer_get_time();
     TickType_t lastWake = xTaskGetTickCount();
@@ -60,9 +65,15 @@ void sampleTask(void*) {
     for (uint32_t i = 0;; ++i) {
         hb::ImuFrame f{};
         if (imu.read(f)) {
+            const int64_t nowUs = esp_timer_get_time();
             ESP_LOGI(kTag, "%lld,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f",
-                     static_cast<long long>((esp_timer_get_time() - t0) / 1000), f.ax, f.ay, f.az,
+                     static_cast<long long>((nowUs - t0) / 1000), f.ax, f.ay, f.az,
                      f.gx, f.gy, f.gz);
+
+            const float tSec = static_cast<float>(nowUs - t0) * 1e-6f;
+            if (steps.update(tSec, f.ax, f.ay, f.az)) {
+                ESP_LOGI("step", "steps=%d cadence=%.0f", steps.steps(), steps.cadence());
+            }
         }
         /* vTaskDelayUntil：严格 20 ms 周期，不会被读 I2C 的耗时拖慢 */
         vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(kPeriodMs));
