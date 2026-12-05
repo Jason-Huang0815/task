@@ -96,7 +96,13 @@ bool selectBus() {
     return false;
 }
 
-void printWiringHint() {
+void printWiringHint(unsigned attempt) {
+    /* 完整排查清单只在第 1、11、21… 次失败时打，其余每 2 秒一行，
+       否则串口会被每轮 30 组的扫描日志刷满。 */
+    if (attempt % 10 != 1) {
+        ESP_LOGW(kTag, "仍未找到 TMP117(0x%02X)（第 %u 轮），持续重扫中", kAddr, attempt);
+        return;
+    }
     ESP_LOGE(kTag, "没找到 TMP117(0x%02X)，%u ms 后重试。先查：", kAddr,
              static_cast<unsigned>(kRetryMs));
     ESP_LOGE(kTag, "  1) VDD 是否接 3.3V（不要接 5V），GND 是否与板子共地；");
@@ -112,14 +118,15 @@ void sampleTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(kStartDelayMs));
 
     /* 现场换线不用重烧固件：扫不到就一直重扫 */
+    unsigned attempt = 0;
     while (!selectBus()) {
-        printWiringHint();
+        printWiringHint(++attempt);
         vTaskDelay(pdMS_TO_TICKS(kRetryMs));
     }
 
     hb::Tmp117 sensor(g_bus, kAddr);
     while (!sensor.begin()) {
-        printWiringHint();
+        printWiringHint(++attempt);
         vTaskDelay(pdMS_TO_TICKS(kRetryMs));
     }
 
@@ -175,6 +182,7 @@ extern "C" int32_t hb_temp_x100(void) { return g_tempX100.load(std::memory_order
 extern "C" bool hb_temp_valid(void) { return g_valid.load(std::memory_order_relaxed); }
 
 extern "C" void hb_start_temp_sampling(void) {
-    /* 优先级 2、栈 4 KB、绑 core 1：与 docs/architecture.md 里 temp_task 的规划一致 */
-    xTaskCreatePinnedToCore(sampleTask, "temp_sample", 4096, nullptr, 2, nullptr, 1);
+    /* 优先级 2、栈 6144、绑 core 1：与 docs/architecture.md 里 temp_task 的规划一致。
+       栈比 4 KB 大一档：采样日志里有 %f，浮点格式化是栈大户。 */
+    xTaskCreatePinnedToCore(sampleTask, "temp_sample", 6144, nullptr, 2, nullptr, 1);
 }

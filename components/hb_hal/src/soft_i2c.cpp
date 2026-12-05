@@ -47,7 +47,9 @@ esp_err_t SoftI2c::begin(gpio_num_t sda, gpio_num_t scl, uint32_t hz) {
     esp_rom_delay_us(m_halfUs * 4);
 
     m_ready = true;
-    ESP_LOGI(kTag, "软件 I2C 就绪：SDA=%d SCL=%d，半周期 %u us", static_cast<int>(sda),
+    /* DEBUG 级别：脚位自动扫描会连续开合 30 组，怕把串口刷满；
+       最终选中哪一对由 temp 任务用 INFO 打印。 */
+    ESP_LOGD(kTag, "软件 I2C 就绪：SDA=%d SCL=%d，半周期 %u us", static_cast<int>(sda),
              static_cast<int>(scl), static_cast<unsigned>(m_halfUs));
     return ESP_OK;
 }

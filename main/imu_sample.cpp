@@ -91,5 +91,7 @@ extern "C" uint32_t hb_imu_steps(void) {
 }
 
 extern "C" void hb_start_imu_sampling(void) {
-    xTaskCreate(sampleTask, "imu_sample", 4096, nullptr, 5, nullptr);
+    /* 栈 8192：这行日志一次要格式化 1 个 %lld + 6 个浮点，newlib 的浮点
+       vsnprintf 是栈大户；4096 字节在真机上直接 stack overflow（实测崩过一次）。 */
+    xTaskCreate(sampleTask, "imu_sample", 8192, nullptr, 5, nullptr);
 }
