@@ -1,0 +1,42 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "sim-release",
+      "displayName": "Watch UI simulator (Ninja, Release)",
+      "description": "LVGL 桌面仿真器；产物在 sim/build/bin/ui_sim.exe 与 ui_sim_tests.exe",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "LVGL_ROOT": "${sourceDir}/../managed_components/lvgl__lvgl"
+      }
+    },
+    {
+      "name": "sim-debug",
+      "displayName": "Watch UI simulator (Ninja, Debug)",
+      "description": "带调试符号，给断点用；目录与 Release 分开，互不覆盖",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LVGL_ROOT": "${sourceDir}/../managed_components/lvgl__lvgl"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "sim-release",
+      "configurePreset": "sim-release"
+    },
+    {
+      "name": "sim-debug",
+      "configurePreset": "sim-debug"
+    }
+  ]
+}
