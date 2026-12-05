@@ -19,25 +19,32 @@ public:
     const char* name() const override { return "MPU6050"; }
     uint8_t address() const override { return m_addr; }
 
-    /// 零偏校准结果，单位与 ImuFrame 一致（g / deg/s）。
+    /// 零偏校准结果。
+    ///
+    /// 陀螺：静止真值为 0，按轴扣除均值即可，与设备姿态无关。
+    /// 加速度：**不按轴扣零偏**。设备戴在手腕上时姿态一直在变，
+    /// 按轴扣会把手腕姿态造成的重力分量当成零偏，换个姿势就全错。
+    /// 因此只记录模长缩放系数，把静止时的 |a| 归一化到 1 g，
+    /// 方向信息完整保留，任何姿态都自洽。
     struct Bias {
-        float ax = 0.0f;
+        float ax = 0.0f;  // 仅用于日志显示（校准时的三轴均值）
         float ay = 0.0f;
         float az = 0.0f;
-        float gx = 0.0f;
+        float gx = 0.0f;  // 陀螺零偏，实际扣除
         float gy = 0.0f;
         float gz = 0.0f;
+        float accelScale = 1.0f;  // 加速度模长缩放系数
+        float restNorm = 0.0f;    // 校准时的 |a| 实测值
     };
 
     /// 静态零偏校准。
     ///
-    /// 前提：调用期间板子必须【静止】且【平放，z 轴朝上】。
+    /// 前提：调用期间设备必须【静止】，**姿态不限**（平放、竖戴都可以）。
     /// - 陀螺：静止时真值为 0，均值即零偏，直接扣除；
-    /// - 加速度：静止时真值应为 (0, 0, 1) g，零偏 = 均值 - (0, 0, 1)，
-    ///   扣除后 az ≈ 1.000 g、ax/ay ≈ 0。
+    /// - 加速度：只做模长归一化，静止时 |a| 应接近 1 g。
     ///
     /// 校准时长 = samples × intervalMs，默认 100 × 20 ms = 2 s（与 50 Hz 输出对齐）。
-    /// 返回 false 表示采集到的加速度模长明显偏离 1 g（可能没放平、或在动）。
+    /// 返回 false 表示 |a| 明显偏离 1 g（可能在动，或芯片异常）。
     bool calibrate(uint16_t samples = 100, uint16_t intervalMs = 20);
 
     const Bias& bias() const { return m_bias; }
