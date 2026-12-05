@@ -15,6 +15,7 @@
  */
 
 #include <cstdint>
+#include <cstring>
 
 #include "esp_err.h"
 #include "esp_log.h"
@@ -72,16 +73,24 @@ void touch_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 }
 
-/* 刷屏：LVGL 直接画在屏幕唯一的帧缓冲上。
- * 这里把同一块地址交回驱动，目的只有一个——让驱动做 PSRAM 缓存写回；
- * 因为地址就是它自己的帧缓冲，驱动不会拷贝、也不会切换/重启发送。 */
+/* 方案 A：画展分家。
+ * LVGL 永远只画 fb0（单绘制缓冲），flush 里把 fb0 整块抄到 fb1，
+ * DMA 永远只展 fb1。装修队和快递员各用各的画布，从根上消除换岗打架
+ * （docs/display-issue.md 里方案 1~11 全失败后的新尝试，待真机验证）。 */
 uint32_t g_flush_count = 0;  /* 临时统计：每秒刷了多少次 */
+
+/* 展板：bringup_display() 里从面板双帧缓冲中取到的第二块 */
+void* g_display_fb = nullptr;
 
 void lvgl_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
     (void)area;
     auto* panel = static_cast<esp_lcd_panel_handle_t>(lv_display_get_user_data(disp));
+
+    /* 画布 → 展板整块拷贝（PSRAM 内部，768 KB，毫秒级） */
+    memcpy(g_display_fb, px_map, static_cast<size_t>(kHres) * kVres * sizeof(lv_color_t));
+    /* 快递员永远只从展板搬 */
     esp_lcd_panel_draw_bitmap(panel, 0, 0, static_cast<int>(kHres), static_cast<int>(kVres),
-                              px_map);
+                              g_display_fb);
     ++g_flush_count;
     lv_display_flush_ready(disp);
 }
@@ -101,6 +110,9 @@ bool bringup_display() {
         ESP_LOGE(kTag, "取帧缓冲失败: %s", esp_err_to_name(fb_err));
         return false;
     }
+
+    /* 方案 A：fb0 给 LVGL 当画布，fb1 做展板（DMA 只从 fb1 搬） */
+    g_display_fb = fb1;
 
     const lvgl_port_cfg_t port_cfg = {
         .task_priority = 4,
@@ -122,12 +134,12 @@ bool bringup_display() {
         lv_display_create(static_cast<int32_t>(kHres), static_cast<int32_t>(kVres));
     lv_display_set_user_data(disp, panel);
     lv_display_set_flush_cb(disp, lvgl_flush_cb);
-    lv_display_set_buffers(disp, fb0, fb1,
+    lv_display_set_buffers(disp, fb0, nullptr,
                            static_cast<uint32_t>(kHres * kVres * sizeof(lv_color_t)),
                            LV_DISPLAY_RENDER_MODE_FULL);
     lvgl_port_unlock();
 
-    ESP_LOGI(kTag, "显示设备就绪 %ux%u (整屏重绘+双帧缓冲, fb0=%p fb1=%p)", (unsigned)kHres,
+    ESP_LOGI(kTag, "显示设备就绪 %ux%u (方案A画展分家: 画 fb0=%p 展 fb1=%p)", (unsigned)kHres,
              (unsigned)kVres, fb0, fb1);
     return true;
 }
