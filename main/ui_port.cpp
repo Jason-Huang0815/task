@@ -17,6 +17,7 @@
  */
 
 #include <atomic>
+#include <ctime>
 #include <cstdint>
 #include <cstring>
 
@@ -38,6 +39,7 @@
 #include "app/ui_bridge.h"
 #include "common/settings.h"
 #include "service/event_bus.h"
+#include "service/haptic_service.h"
 
 /* bsp_glue.c 提供的 C 接口 */
 extern "C" {
@@ -48,11 +50,15 @@ int hb_bsp_touch_scan(uint16_t* x, uint16_t* y);
 void hb_bsp_backlight(int on);
 void hb_bsp_i2c_scan(void);
 void hb_bsp_paint_bars(void* panel_handle);
+esp_err_t hb_bsp_motor_init(void);
+void hb_bsp_motor_pulse(uint8_t percent, uint32_t ms);
+void hb_bsp_motor_stop(void);
 }
 
 /* 传感器自检与 50 Hz 采样（bringup_i2c.cpp / imu_sample.cpp） */
 extern "C" void hb_bringup_i2c_mpu(void);
 extern "C" void hb_start_imu_sampling(void);
+extern "C" uint32_t hb_imu_steps(void);
 namespace {
 
 constexpr const char* kTag = "ui_port";
@@ -65,6 +71,30 @@ constexpr uint32_t kVres = 480;
 constexpr uint32_t kBytesPerPixel = 2;
 /* 分带渲染：每次刷 40 行，写 PSRAM 的量小，屏幕 DMA 不会被拖慢 */
 constexpr uint32_t kLinesPerChunk = 40;
+
+/* A 重构后的 HapticService 通过该接口调用马达；C 隔离层不暴露给业务/界面层。 */
+class BoardHapticOutput final : public hb::HapticOutput {
+public:
+    void pulse(uint8_t percent, uint32_t durationMs) override {
+        hb_bsp_motor_pulse(percent, durationMs);
+    }
+    void stop() override { hb_bsp_motor_stop(); }
+};
+
+/* AppController 的 localHour 用于切换久坐免打扰。系统未对时（RTC 仍是 1970）时
+ * 返回 -1，不能把“00 点”当成真实本地时间；对时后按项目约定换算为 UTC+8 的小时。 */
+int localHourUtc8() {
+    const std::time_t now = std::time(nullptr);
+    if (now < static_cast<std::time_t>(946684800)) {  // 2000-01-01T00:00:00Z
+        return -1;
+    }
+    const std::time_t utc8 = now + 8 * 3600;
+    std::tm tm{};
+    if (gmtime_r(&utc8, &tm) == nullptr) {
+        return -1;
+    }
+    return tm.tm_hour;
+}
 
 /* ==== 换帧握手（修复画面上下抖动，来自 2cfa80a 的版本，合并时被误覆盖）====
  * 现象：整幅画面快速上下抽动。原因是 flush 提交新帧后立刻让 LVGL 复用旧缓冲，
@@ -255,8 +285,13 @@ bool bringup_touch() {
 
 extern "C" void hb_ui_start(void) {
     /* 业务层：事件总线 + 控制器（计步 / 久坐服务都在里面） */
+    static BoardHapticOutput motor;
+    const esp_err_t motor_err = hb_bsp_motor_init();
+    if (motor_err != ESP_OK) {
+        ESP_LOGW(kTag, "振动马达初始化失败: %s", esp_err_to_name(motor_err));
+    }
     static hb::EventBus bus;
-    static hb::AppController app(bus);
+    static hb::AppController app(bus, &motor);
     if (!app.begin()) {
         ESP_LOGE(kTag, "AppController 初始化失败");
     }
@@ -275,7 +310,8 @@ extern "C" void hb_ui_start(void) {
     hb_start_imu_sampling();
 
     /* 装配界面 */
-    static app::UiBridge bridge(bus, app.stepService(), app.sedentaryService(), app.settings());
+    static app::UiBridge bridge(bus, app.stepService(), app.sedentaryService(), app.settings(),
+                                app.haptics(), app.stateMutex());
 
     ui::Port port;
     port.lock = []() { lvgl_port_lock(0); };
@@ -296,6 +332,13 @@ extern "C" void hb_ui_start(void) {
         return;
     }
     ESP_LOGI(kTag, "界面已启动");
+    /* EventBus 的发布者可能是任意任务；桥只入线程安全队列，真正的 LVGL 操作在 tick 内。 */
+    bus.subscribe(hb::EventType::Alert, [](const hb::Event& event) {
+        bridge.onEvent(event);
+    });
+    bus.subscribe(hb::EventType::AlertCleared, [](const hb::Event& event) {
+        bridge.onEvent(event);
+    });
 
     /* 刷新任务：UiBridge::tick 内部已按 port 加锁，这里不能再套锁 */
     uint32_t last_report = 0;
@@ -317,8 +360,10 @@ extern "C" void hb_ui_start(void) {
             loop_max_us = loop_delta_us;
         }
         const uint32_t now_ms = static_cast<uint32_t>(loop_now_us / 1000);
-        bridge.tick(now_ms);
-        app.tick();
+        const uint32_t steps = hb_imu_steps();
+        /* 业务与界面共享同一把递归状态锁，顺序与 docs/ui-debug.md §6.3 一致。 */
+        app.tick(loop_now_us, steps, localHourUtc8());
+        bridge.tick(now_ms, steps);
 
         /* 每 2 秒报一次真实刷屏频率 + 只读性能探针（均值取本窗口，最大为累计） */
         if (now_ms - last_report >= 2000u) {
