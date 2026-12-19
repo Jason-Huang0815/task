@@ -1,7 +1,8 @@
 # 手环端 UI 性能与双核优化说明（角色 E）
 
-> 适用范围：`feature/ui-screens` 合并后的 `main`（`7a4b31f`）之上的 `perf/ui-framerate` 分支。该分支已整合
-> `origin/fix/i2c-bus-robustness` 的修复提交（原提交 `edc4319`，本分支重放为 `1178f7b`）。
+> 适用范围：`feature/ui-screens` 合并后的 `main`（`7a4b31f`）之上的 `perf/ui-framerate` 分支。该分支已于 2026-12-19
+> 用 `git rebase origin/main` 对齐真实 `main`，并整合 `origin/fix/i2c-bus-robustness` 的修复提交。rebase 后线性提交为
+> `c64fce6`（性能）→ `f7984ac`（I2C 修复重放；上游原作者提交为 `edc4319`）→ `8d07788`（真机取证记录），后续文档提交位于其上。
 >
 > 验证环境：Windows 主机 + ESP-IDF v5.4.4 + 目标 `esp32s3`；Qt/MSVC 仿真工程。
 > 状态标记：**【源码】**＝从仓库或依赖源码读到；**【实测】**＝本机真实跑出的结果；**【待上板】**＝需要开发板和串口日志，本文不提前宣称达到某帧率。
@@ -185,15 +186,24 @@ s_i2c_send_commands          ESP-IDF i2c_master.c:544（NACK 后 while (i2c_ll_i
 
 上游提交说明的记录：修复前在 ESP-IDF 5.3.5 实板 120 s 内出现 8 次 I2C 事务超时、启动时 MPU 读取失败；修复后 150 s 内 0 超时、0 失败、无 WDT。提交把根因描述为触摸以 `-1` 无限等待并握着 IDF 总线锁，拖死共用总线的 MPU。
 
-**整合情况：**本分支将该提交原样重放于 `7ea2626` 之上，得到 `1178f7b`；无代码冲突。在本机用 ESP-IDF v5.4.4 重新完整构建成功（1679 步，退出码 0），`task.bin` 为 `0x11af30` 字节，SHA-256 前缀 `78d439b1485bbe10`。
+**整合情况（rebase 前的中间记录）：**最初在旧的合成基线上把该提交重放于 `7ea2626` 之上，得到 `1178f7b`；无代码冲突。当时用 ESP-IDF v5.4.4 重新构建成功（1679 步，退出码 0），`task.bin` 为 `0x11af30` 字节，SHA-256 前缀 `78d439b1485bbe10`。该结果仅作历史记录；最终对齐真实 `main` 后的提交与产物见 8.5 节。
 
-**仍未验证：**板子已离线，整合后的固件尚未烧录、未做上板回归。上游的 150 s 无告警观察短于我们在 v5.4.4 上首次复现的约 302 s，因此不能据此宣布该问题在本分支已彻底关闭。板子恢复后应先烧录 `1178f7b` 的产物，连续抓取至少 10 分钟（覆盖并超过旧版首次故障时刻），核对无 `task_wdt`、无 `i2c` 失败、无 `性能超时`，再做第 5 节的持续重绘 A/B。
+**仍未验证：**板子已离线，整合后的固件尚未烧录、未做上板回归。上游的 150 s 无告警观察短于我们在 v5.4.4 上首次复现的约 302 s，因此不能据此宣布该问题在本分支已彻底关闭。板子恢复后应先烧录 8.5 节列出的 rebase 后产物，连续抓取至少 10 分钟（覆盖并超过旧版首次故障时刻），核对无 `task_wdt`、无 `i2c` 失败、无 `性能超时`，再做第 5 节的持续重绘 A/B。
+
+### 8.5 rebase 到真实 main 与重新验证（2026-12-19）
+
+- **取回真实上游对象：**在 Git 的 schannel 凭据不可用的环境里，用 dulwich + urllib3 匿名 fetch `origin`。确认 `refs/remotes/origin/main` 为 `7a4b31f30839b8ba3adb4637226c6f0d1477eb99`，`refs/remotes/origin/fix/i2c-bus-robustness` 为 `edc431919879c197aafb68a636e2c50d70769290`（其父正是真实 `main`）。
+- **统一用 rebase：**先把本地 `main` 对齐到 `origin/main@7a4b31f`；把 `perf/ui-framerate` 重放到真实 `main` 上，并剔除旧沙箱历史中仅用于替代上游的合成基线提交。最终 `git log origin/main..HEAD` 只有三个提交：`c64fce6`（`perf(ui): instrument frame pipeline and cut redundant refresh work`）→ `f7984ac`（`fix(i2c): 触摸改用有界超时 + SCL 拉伸等待对齐 20ms，总线故障可观测`）→ `8d07788`（`docs(perf): record hardware captures and I2C fix integration`），随后是本节的文档记录提交。无合并提交、无冲突残留。
+- **提交映射：**`7ea2626 → c64fce6`（性能）；本地重放件 `1178f7b → f7984ac`（I2C，内容仍是上游 `edc4319` 的 3 文件 +76/-6）；`e86704f → 8d07788`（记录）。rebase 前后树只差上游 `main` 已修正的两个文档文件名（`firmware/health-band/docs/01_关键函数说明.md`、`02_界面操作说明.md`），代码树一致。旧分支头保存为本地备份 `backup/perf-ui-framerate-pre-rebase`（`e86704f`），不进入主线历史。
+- **清理后全量构建【实测】：**在 `perf/ui-framerate@8d07788` 上先 `idf.py fullclean`（退出码 0），再用 ESP-IDF v5.4.4、目标 `esp32s3` 执行完整构建，共 1679 步、退出码 0（`IDF_EXIT=0`）。`dependencies.lock` 仅被本机 IDF 临时改写版本号，不进入提交。
+- **rebase 后产物：**`build/task.bin` 为 1,158,960 字节（`0x11af30`），SHA-256 `174545b1a0298b799f5d88d1178d7de480da9c77ddde341d38479dab56fe1e80`；bootloader SHA-256 `20e830564f34d44fc73247d9365612f7d5b155326caaa82dc5d5c060490df251`；partition-table SHA-256 `891f9f8f2887425304c605a76bbf618cc1a88df6ce72771c75a098066f05f219`。产物保存在工作区 `firmware/rebase-8d07788/`（被 `.gitignore` 忽略，不入库）；嵌入式 app version 为 `8d07788`。
+- **边界不变：**以上为编译验证，不是上板验证；rebase 后固件尚未烧录。板子离线，因此 I2C 长时间稳定性与受控重绘下的 ≥30 fps 仍需按第 5、8.4 节上板确认。
 
 | 项目 | 当前结论 | 证据等级 |
 | --- | --- | --- |
 | 双核/性能编译/任务亲和/日志开关 | 启动日志逐项确认生效 | 实测 |
 | 启动阶段约 40～43 fps | 用户人工观测；探针见到启动突发，未做受控复现 | 人工观测 + 实测迹象 |
 | 静止界面约 3.4 帧/s | 两次抓取共 82 条统计；由性能浮层 300 ms 自刷新主导 | 实测 + 源码 |
-| 旧候选版 `7ea2626` 长时运行 | 约 302 s 起 IDLE1 被饿死，310 s 首报 WDT | 实测，问题未解决于该提交 |
-| I2C 修复整合 `1178f7b` | ESP-IDF 5.4.4 编译通过；未上板回归，不宣称已稳定 | 构建实测；稳定性待验证 |
+| 旧候选版 `7ea2626`（rebase 后 `c64fce6`）长时运行 | 约 302 s 起 IDLE1 被饿死，310 s 首报 WDT | 实测，问题未解决于该提交 |
+| rebase 后 `f7984ac`（含 I2C 修复） | `idf.py fullclean` 后 ESP-IDF 5.4.4 全量编译通过；未上板回归，不宣称已稳定 | 构建实测；稳定性待验证 |
 | 持续负载 ≥30 fps | 尚无同负载基线/优化对照数据 | 待做 |
