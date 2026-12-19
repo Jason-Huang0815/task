@@ -2,11 +2,13 @@
  * @file    imu_sample.cpp
  * @brief   50 Hz 连续采样 MPU6050，边采边算步数
  *
- * 输出格式（每行一个样本，单位：g 和 deg/s）：
- *   imu:  t_ms,ax,ay,az,gx,gy,gz      ← 原始数据，便于存文件后离线分析
+ * 输出格式：
  *   step: steps=N cadence=M           ← 每确认一步打印一行
+ *   imu:  t_ms,ax,ay,az,gx,gy,gz      ← 仅当 CONFIG_HB_IMU_TRACE_SAMPLES=y 时逐样本打印
+ *          （menuconfig → Health Band → IMU trace；默认关闭，50Hz 串口日志会占 UI 核时间）
  *
  * 计步在板子上完成（hb::StepDetector），不依赖电脑。
+ * 采样任务固定在 core 1、低优先级 1：不与固定在 core 0 的 UI/LVGL 抢 CPU。
  * 用法：开机后等 3 秒开始；按 RST 重新校准并清零步数。
  */
 
@@ -20,6 +22,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/i2c_bus.h"
+#include "sdkconfig.h"
 
 extern "C" bool hb_bsp_motor_is_active(void);
 
@@ -56,8 +59,14 @@ void sampleTask(void*) {
         ESP_LOGW(kTag, "校准失败，使用原始数据（零偏未扣除）");
     }
 
-    ESP_LOGI(kTag, "START 50Hz (连续采样 + 板载计步)");
+    ESP_LOGI(kTag, "START 50Hz (连续采样 + 板载计步) core=%d prio=%u", xPortGetCoreID(),
+             (unsigned)uxTaskPriorityGet(nullptr));
+#if CONFIG_HB_IMU_TRACE_SAMPLES
+    ESP_LOGI(kTag, "原始样本日志: 开 (50Hz 串口输出)");
     ESP_LOGI(kTag, "t_ms,ax,ay,az,gx,gy,gz");
+#else
+    ESP_LOGI(kTag, "原始样本日志: 关 (仅输出 START 与逐步日志)");
+#endif
 
     /* 板载计步器：参数即 5×100 步标定的那套（见 StepParams 默认值） */
     hb::StepParams stepParams;
@@ -72,9 +81,11 @@ void sampleTask(void*) {
         hb::ImuFrame f{};
         if (imu.read(f)) {
             const int64_t nowUs = esp_timer_get_time();
+#if CONFIG_HB_IMU_TRACE_SAMPLES
             ESP_LOGI(kTag, "%lld,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f",
                      static_cast<long long>((nowUs - t0) / 1000), f.ax, f.ay, f.az,
                      f.gx, f.gy, f.gz);
+#endif
 
             const float tSec = static_cast<float>(nowUs - t0) * 1e-6f;
             if (hb_bsp_motor_is_active()) {
@@ -98,5 +109,8 @@ extern "C" uint32_t hb_imu_steps(void) {
 }
 
 extern "C" void hb_start_imu_sampling(void) {
-    xTaskCreate(sampleTask, "imu_sample", 4096, nullptr, 5, nullptr);
+    /* 栈 8192：打开逐样本浮点日志时 newlib 的 vsnprintf 是栈大户，4096 字节
+       在真机上直接 stack overflow（实测崩过一次）；关日志后也先保留该余量。
+       固定 core 1、低优先级 1：不与固定在 core 0 的 UI/LVGL 抢 CPU。 */
+    xTaskCreatePinnedToCore(sampleTask, "imu_sample", 8192, nullptr, 1, nullptr, 1);
 }
