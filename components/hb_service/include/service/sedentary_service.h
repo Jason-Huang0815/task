@@ -55,7 +55,7 @@ private:
     void advanceSitting(int64_t nowUs);
 
     EventBus& m_bus;
-    Settings m_cfg;
+    const Settings& m_cfg;
 
     SitState m_state = SitState::WearOff;
     bool m_worn = false;

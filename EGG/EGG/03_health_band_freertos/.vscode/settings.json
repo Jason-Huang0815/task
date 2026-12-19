@@ -1,0 +1,13 @@
+{
+    "C_Cpp.intelliSenseEngine": "default",
+    "idf.espIdfPathWin": "D:/soft/Espressif/frameworks/esp-idf-v5.3.5/",
+    "idf.toolsPathWin": "D:\\soft\\Espressif",
+    "files.associations": {
+        "lvgl_demo.h": "c",
+        "lvgl.h": "c"
+    },
+    "idf.port": "/dev/ttyUSB0",
+    "idf.flashType": "UART",
+    "idf.pythonInstallPath": "D:\\soft\\Espressif\\tools\\idf-python\\3.11.2\\python.exe",
+    "idf.portWin": "COM3"
+}

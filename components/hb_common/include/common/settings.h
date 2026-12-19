@@ -8,8 +8,8 @@ struct Settings {
     int snoozeMin = 10;       // 稍后间隔（分钟）
     int maxSnooze = 3;        // 最多稍后次数
     int stepsPer5Min = 30;    // 有效活动：5 分钟内步数
-    int quietStartHour = 22;  // 免打扰开始
-    int quietEndHour = 7;     // 免打扰结束
+    int quietStartHour = 22;  // 本地时间免打扰开始；与结束相同表示关闭
+    int quietEndHour = 7;     // 本地时间免打扰结束（可跨午夜）
     int brightness = 80;      // 背光百分比
     int vibrationLevel = 2;   // 震动强度 0–3
     bool wristRaise = true;   // 抬腕亮屏

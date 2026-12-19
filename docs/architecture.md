@@ -54,7 +54,7 @@ flowchart BT
 ## 2. 运行时设计（目标形态）
 
 > 下表是完整多任务架构的目标值，不是现状。当前根固件由 `esp_lvgl_port` 建 UI 任务，
-> 主循环调用 `AppController::tick()` 推进久坐计时/震动策略并刷新界面；尚未创建下表全部业务任务。
+> 主循环先调用 `AppController::tick()` 推进久坐计时/震动策略，再调用 `UiBridge::tick()` 刷新界面；尚未创建下表全部业务任务。
 
 | 任务 | 优先级 | 核心 | 栈 | 周期 | 职责 |
 | --- | --- | --- | --- | --- | --- |
@@ -78,7 +78,8 @@ LEDC PWM ── HapticOutput 适配 ── HapticService ── AppController::t
 ```
 
 - 硬件细节只在 `components/hb_bsp/VIB`；`hb_service/HapticService` 只决定强度/时长/节奏，可在主机用假马达测试；UI 与硬件之间由 `main/ui_port.cpp` 注入适配器，不把 `esp_*` 或 `vib_*` 写进界面层。
-- `AppController::begin()` 执行 300 ms 自检并默认切到已佩戴；当前硬件没有戴脱传感器，后续接入后改由真实佩戴状态控制。`tick()` 用单调时钟追平每个整分钟，喂入板载步数增量，并把 `Alerting` 状态同步给震动策略。
+- `AppController::begin()` 执行 300 ms 自检并默认切到已佩戴；当前硬件没有戴脱传感器，后续接入后改由真实佩戴状态控制。`tick()` 用单调时钟追平每个整分钟，把板载累计步数分别喂给久坐状态机和 `StepService`（步频/活跃分钟），按本地小时驱动免打扰，并把 `Alerting` 状态同步给震动策略。
+- 固件按界面一致的 UTC+8 本地小时驱动免打扰；系统时间尚未同步时传 `-1`，不会把 1970 年误当成夜间时段。系统时间同步后，22:00–07:00 自动进入 `Quiet`。
 - 进入久坐提醒时震动策略发两次 250 ms 脉冲（间隔 150 ms），停 1800 ms 后重复。服务离开 `Alerting` 后立即 `stop()`，覆盖起身、稍后、超时、30 步活动、摘下和免打扰。
 - `SedentaryService` 通过 `EventBus` 发布 `Alert` 和 `AlertCleared`；两者都在 `ui_port` 订阅后投进 UI 队列。`Alert` 打开弹窗，`AlertCleared` 仅关闭同类型弹窗，显示层不直接调业务服务。
 - `AppController::stateMutex()` 是业务状态锁：主循环 `tick()` 与 LVGL 任务里的 `UiBridge` 按钮/模型回调共用。`UiBridge::tick()` 只在读模型时短暂持锁，不在等待 LVGL 锁期间持有，避免锁反转。

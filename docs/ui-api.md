@@ -182,22 +182,20 @@ void MyScreen::refresh(const ui::Model& model) {
 4. 导航变化则 `showPage(animate=true)`，重建状态栏/页点/弹层。
 5. 每 1000 ms 或 `dirty` 时 `refresh(model)` + `updateChrome(model)`。
 
-### 4.3 标准 `ui_task` 循环
+### 4.3 固件主循环
 
 ```cpp
-void ui_task(void* arg) {
-    AppController& controller = *static_cast<AppController*>(arg);
-    for (;;) {
-        if (lvgl_port_lock(200)) {
-            controller.tick();          // 内部会调 UiBridge::tick → UiService::tick
-            lvgl_port_unlock();
-        }
-        vTaskDelay(pdMS_TO_TICKS(16));
-    }
+for (;;) {
+    const int64_t now_us = esp_timer_get_time();
+    const uint32_t now_ms = static_cast<uint32_t>(now_us / 1000);
+    const uint32_t steps = hb_imu_steps();
+    app.tick(now_us, steps, localHourUtc8());  // 业务：久坐 / 免打扰 / 马达
+    bridge.tick(now_ms, steps);                // 模型 → UiService::tick
+    vTaskDelay(pdMS_TO_TICKS(20));
 }
 ```
 
-`UiService::tick` 内部还会通过 `Port` 再加一次锁。esp_lvgl_port 的锁是递归的，同任务重入没问题；如果 `Port` 没注入，`tick` 就不再额外加锁，此时必须由调用方自己保证在 `ui_task` 里。
+`app.tick()` 和 `bridge.tick()` 都不在 LVGL 锁里调用；`UiService::tick` 内部通过 `Port` 加锁。esp_lvgl_port 的锁是递归的，同任务重入没问题；如果 `Port` 没注入，`tick` 就不再额外加锁，此时必须由调用方自己保证串行访问 LVGL。
 
 ---
 
@@ -205,12 +203,15 @@ void ui_task(void* arg) {
 
 ```cpp
 UiBridge(hb::EventBus& bus, hb::StepService& steps,
-         hb::SedentaryService& sedentary, hb::Settings& settings);
+         hb::SedentaryService& sedentary, hb::Settings& settings,
+         hb::HapticService& haptics, std::recursive_mutex& stateMutex,
+         std::function<int64_t()> nowUs = {});
 
 bool begin(lv_obj_t* statusHost, const ui::Port& port,
            const ui::BacklightPort& backlight);
 
 void tick(uint32_t nowMs);
+void tick(uint32_t nowMs, uint32_t steps);
 void onEvent(const hb::Event& event);
 void setSyncState(uint8_t state);
 ui::UiService& ui();
@@ -218,24 +219,27 @@ ui::UiService& ui();
 
 | 成员 | 说明 |
 | --- | --- |
-| 构造参数 `settings` | **必须**与 `StepService`/`SedentaryService` 用同一个实例，否则设置页改阈值，服务层还按旧值判定 |
+| 构造参数 `settings` | **必须**与 `StepService`/`SedentaryService` 用同一个实例；两个服务持有引用，阈值改动立即生效 |
+| `haptics` / `stateMutex` | 必传引用：分别提供档位反馈和业务状态锁，不再允许用空指针静默绕过 |
+| `nowUs` | 默认用 `esp_timer_get_time()`；仿真注入夹具时钟 |
 | `begin` | 保存端口 → `UiService::begin` → 注册 6 页 → 设回调 → `setModel(buildModel())` → `start()` → 创建 `AlertOverlay`（必须在 `start` 之后，弹层要挂到当前屏） |
-| `tick` | 先更新 `activeMin`（`cadence >= 30` 才累计），再 `setModel(buildModel())`，最后 `UiService::tick`。间隔 > 5 s 视为休眠，本帧不计入活跃分钟 |
+| `tick(nowMs, steps)` | 板载累计步数由固件主循环传入；先更新 `activeMin`（`cadence >= 30` 才累计），再 `setModel(buildModel())`，最后 `UiService::tick`。间隔 > 5 s 视为休眠，本帧不计入活跃分钟 |
 | `onEvent` | **只做 `postEvent`**。因此可以在任意任务（EventBus 发布者线程）调用，不碰 LVGL |
 | `setSyncState` | 1 = 同步中，2 = 已同步；F 的同步任务回填。会进入下一帧 `Model.syncState` |
 | `ui()` | 逃生口，拿到底层 `UiService`；只在确实需要 `nav()`/`dialogLayer()` 时用 |
 
 `buildModel()` 的当前取值：步数/步频来自 `StepService`，久坐来自 `SedentaryService`，亮度/阈值/震动/抬腕来自 `Settings`，距离 = 步数 × 0.7 m，热量 = 步数 / 30，电量固定 100，心率/血氧/体温直接置 0 且 `*PageEnabled=false`（不造假数据，页面显示 `--`）。
 
-### A 的接线步骤
+### 当前装配入口
 
-1. `app_controller.h`：加 `hb::ui::Port`、`hb::ui::BacklightPort`、`std::unique_ptr<hb::app::UiBridge>` 三个成员。
-2. `begin()`：设 `m_port.lock/unlock`（绑 `lvgl_port_lock(0)/unlock`）与 `m_backlight.setPct`。
-3. `begin()`：`make_unique<UiBridge>(m_bus, m_step, m_sedentary, m_settings)`，再 `begin(lv_screen_active(), m_port, m_backlight)`。
-4. `begin()`：对 8 类 UI 事件 `subscribe`，回调里只调 `m_ui->onEvent(event)`。
-5. `tick()`：业务服务跑完后 `m_ui->tick(lv_tick_get())`。
+实际装配在 `main/ui_port.cpp` 的 `hb_ui_start()`，不在 `AppController` 里：
 
-完整 diff 见 `docs/ui-debug.md` 第 6 节，不要两处各维护一份。
+1. 先建 `BoardHapticOutput`、`EventBus`、`AppController`，马达初始化后 `app.begin()` 做自检。
+2. 建 `UiBridge` 时传 `app.haptics()`、`app.stateMutex()`；`UiService` 的显示端口仍由 `main` 提供。
+3. `main` 把 `Alert`、`AlertCleared` 两条业务事件转发进 `bridge.onEvent()`；触摸按钮走 `UiCallbacks`。
+4. 主循环依次 `app.tick(now_us, steps, localHour)` 和 `bridge.tick(now_ms, steps)`。`UiBridge::tick` 自己拿业务锁读模型，再把 LVGL 工作交给 `UiService::tick`。
+
+接线示意仍见 `docs/ui-debug.md` 第 6 节；若文档与 `main/ui_port.cpp` 不一致，以实际代码为准。
 
 ---
 
@@ -251,7 +255,7 @@ ui::UiService& ui();
 | `snooze()` | 久坐页「稍后 10 分钟」；久坐弹窗次按钮。返回 `bool`：界面应关闭为 true | `UiBridge`：`onSnooze` 接受则 `publish(Snooze)` + 关闭并返回 true；已离开 Alerting 也关闭；仅“仍在 Alerting 且次数用完”返回 false，保留弹窗与震动 | 空实现时 60 s 到点只关闭弹窗，状态机不进入 Snoozed |
 | `syncNow()` | 设置页「同步」 | `UiBridge` 当前只置 `m_syncState = 2`；真正同步由 F 替换 | 空实现时按钮无反馈，状态仍是「待同步」 |
 | `setBrightness(int pct)` | 设置页亮度 ±10，范围 1–100 | `UiBridge`：clamp 后写 `Settings.brightness` | 空实现时数值变了、背光不变 |
-| `setThreshold(int min)` | 设置页久坐阈值 ±5，范围 10–120 | `UiBridge`：写 `Settings.thresholdMin` | 空实现时显示变、久坐判定仍用旧阈值 |
+| `setThreshold(int min)` | 设置页久坐阈值 ±5，范围 10–120 | `UiBridge`：写 `Settings.thresholdMin`；`SedentaryService` 持引用，下一次分钟判定起按新阈值计时 | 空实现时本次显示临时变、刷新后回旧值，服务阈值不变 |
 | `setVibration(int level)` | 设置页震动强度 ±1，范围 0–3 | `UiBridge`：写 `Settings.vibrationLevel` | 空实现时数值变、马达行为不变（B 读取） |
 | `setWristRaise(bool on)` | 设置页抬腕亮屏切换 | `UiBridge`：写 `Settings.wristRaise` | 空实现时开关变、抬腕不生效 |
 | `showAlert(hb::AlertKind kind, int value)` | `UiService::openAlert` | `UiBridge`：`AlertOverlay::show(kind, value)` | 空实现时没有弹窗，但导航仍被锁 60/15 s，表现像“按键失灵” |
@@ -399,7 +403,7 @@ m_backlight.setPower = [](bool on) { board_backlight_power(on); };  // 可选
 | `tools/ui_stub_check.ps1`、`tools/ui_stub/` | 无 LVGL 源码时的语法/类型自检 | E |
 | `tests/host/` | 18 个纯逻辑用例 | E |
 | `docs/ui-debug.md`、`docs/ui-api.md` | 调试手册与本 API 文档 | E |
-| `components/hb_app/include/app/app_controller.h`、`src/app_controller.cpp` | 加 UI 成员、建桥、转发事件、驱动 tick | **A**（E 只给 diff） |
+| `components/hb_app/include/app/app_controller.h`、`src/app_controller.cpp` | 业务状态、状态锁、步频/免打扰、久坐 tick 与马达同步 | **A** |
 | 显示/触摸初始化、背光封装 | `esp_lcd` panel、GT9147、PWM | **C** |
 | 传感器数据、按键事件 | 心率/血氧/体温、`KeyShort/KeyLong/KeyVeryLong` | **B** |
 | 久坐阈值与 `SitState` | `SedentaryService` 与 `Alert` / `AlertCleared` 发布 | **D** |

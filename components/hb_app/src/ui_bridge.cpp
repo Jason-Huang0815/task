@@ -61,8 +61,8 @@ ui::SitPhase sitPhaseOf(hb::SitState state) {
 }  // namespace
 
 UiBridge::UiBridge(hb::EventBus& bus, hb::StepService& steps, hb::SedentaryService& sedentary,
-                   hb::Settings& settings, hb::HapticService* haptics,
-                   std::recursive_mutex* stateMutex, std::function<int64_t()> nowUs)
+                   hb::Settings& settings, hb::HapticService& haptics,
+                   std::recursive_mutex& stateMutex, std::function<int64_t()> nowUs)
     : m_bus(bus),
       m_steps(steps),
       m_sedentary(sedentary),
@@ -72,10 +72,7 @@ UiBridge::UiBridge(hb::EventBus& bus, hb::StepService& steps, hb::SedentaryServi
       m_nowUs(std::move(nowUs)) {}
 
 std::unique_lock<std::recursive_mutex> UiBridge::lockState() const {
-    if (m_stateMutex == nullptr) {
-        return {};
-    }
-    return std::unique_lock<std::recursive_mutex>(*m_stateMutex);
+    return std::unique_lock<std::recursive_mutex>(m_stateMutex);
 }
 
 int64_t UiBridge::nowUs() const {
@@ -257,9 +254,7 @@ ui::UiCallbacks UiBridge::makeCallbacks() {
             return;
         }
         m_settings.vibrationLevel = level;
-        if (m_haptics != nullptr) {
-            m_haptics->preview();
-        }
+        m_haptics.preview();
     };
     callbacks.setWristRaise = [this](bool on) {
         auto guard = lockState();

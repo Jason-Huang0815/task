@@ -15,6 +15,41 @@ constexpr int64_t kMaxStepUs = 2000000;   // 最慢 0.5 步/秒
 
 StepService::StepService(EventBus& bus, const Settings& settings) : m_bus(bus), m_cfg(settings) {}
 
+void StepService::observeBoardSteps(uint32_t totalSteps, int64_t nowUs) {
+    const int64_t nowSec = nowUs / 1000000LL;
+    if (!m_boardInitialized || totalSteps < m_lastBoardSteps || nowSec < m_boardStartSec) {
+        m_boardInitialized = true;
+        m_lastBoardSteps = totalSteps;
+        m_boardStartSec = nowSec;
+        m_cadence = 0.0f;
+        for (auto& bucket : m_boardBuckets) {
+            bucket = CadenceBucket{};
+        }
+    }
+
+    const uint32_t delta = totalSteps - m_lastBoardSteps;
+    m_lastBoardSteps = totalSteps;
+    m_steps = totalSteps;
+    CadenceBucket& current = m_boardBuckets[static_cast<size_t>(nowSec % 60)];
+    if (current.second != nowSec) {
+        current.second = nowSec;
+        current.steps = 0;
+    }
+    const uint64_t sum = static_cast<uint64_t>(current.steps) + delta;
+    current.steps = static_cast<uint16_t>(sum > 65535u ? 65535u : sum);
+
+    int total = 0;
+    for (const CadenceBucket& bucket : m_boardBuckets) {
+        if (bucket.second >= nowSec - 59 && bucket.second <= nowSec) {
+            total += bucket.steps;
+        }
+    }
+    const int64_t elapsedSec = nowSec - m_boardStartSec;
+    const float windowSec =
+        static_cast<float>(elapsedSec < 1 ? 1 : (elapsedSec > 60 ? 60 : elapsedSec));
+    m_cadence = static_cast<float>(total) * 60.0f / windowSec;
+}
+
 void StepService::onImuFrame(const ImuFrame& frame) {
     const float svm =
         std::sqrt(frame.ax * frame.ax + frame.ay * frame.ay + frame.az * frame.az);
@@ -89,6 +124,12 @@ void StepService::reset() {
     m_cadence = 0.0f;
     m_lastStepUs = 0;
     m_muteUntilUs = 0;
+    m_boardInitialized = false;
+    m_lastBoardSteps = 0;
+    m_boardStartSec = 0;
+    for (auto& bucket : m_boardBuckets) {
+        bucket = CadenceBucket{};
+    }
 }
 
 void StepService::muteFor(int64_t nowUs, int64_t durationUs) {

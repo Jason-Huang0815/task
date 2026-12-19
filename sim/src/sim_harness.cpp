@@ -123,7 +123,7 @@ Fixture::Fixture(lv_display_t* external)
     : m_settings(), m_bus(), m_stateMutex(), m_steps(m_bus, m_settings),
       m_sedentary(m_bus, m_settings),
       m_hapticSpy(), m_haptics(m_settings, &m_hapticSpy),
-      m_bridge(m_bus, m_steps, m_sedentary, m_settings, &m_haptics, &m_stateMutex,
+      m_bridge(m_bus, m_steps, m_sedentary, m_settings, m_haptics, m_stateMutex,
                [this]() { return static_cast<int64_t>(m_clock.nowMs()) * 1000; }) {
     if (external != nullptr) {
         // 窗口模式：display 由 lv_windows_create_display 创建，刷新交给 lv_timer_handler

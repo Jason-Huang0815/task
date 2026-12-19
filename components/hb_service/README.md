@@ -5,7 +5,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `src/event_bus.cpp` | 同步事件总线，订阅/退订/发布 |
-| `src/step_service.cpp` | SVM、低通、5 s 滑窗、动态阈值、峰谷对、马达屏蔽 |
+| `src/step_service.cpp` | SVM、低通、5 s 滑窗、动态阈值、峰谷对、马达屏蔽；也接收板载累计步数估算步频 |
 | `src/sedentary_service.cpp` | 6 状态久坐机、免打扰、稍后 3 次、30 步复位、Alert / AlertCleared 事件 |
 | `include/service/haptic_service.h` / `src/haptic_service.cpp` | 档位映射、开机自检、调档反馈、久坐双脉冲节奏、停振 |
 | `include/service/sedentary_policy.h` | 策略模式骨架（P3 注入） |

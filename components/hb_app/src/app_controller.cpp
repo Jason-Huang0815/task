@@ -10,6 +10,14 @@ namespace {
 const char* kTag = "app";
 #endif
 constexpr int64_t kMinuteUs = 60LL * 1000000LL;
+
+bool quietHour(int hour, int start, int end) {
+    if (hour < 0 || hour > 23 || start < 0 || start > 23 || end < 0 || end > 23 ||
+        start == end) {
+        return false;
+    }
+    return start < end ? (hour >= start && hour < end) : (hour >= start || hour < end);
+}
 }  // namespace
 
 AppController::AppController(EventBus& bus, HapticOutput* hapticOutput)
@@ -30,8 +38,13 @@ bool AppController::begin() {
     return true;
 }
 
-void AppController::tick(int64_t nowUs, uint32_t deviceSteps) {
+void AppController::tick(int64_t nowUs, uint32_t deviceSteps, int localHour) {
     std::lock_guard<std::recursive_mutex> guard(m_stateMutex);
+    if (localHour >= 0) {
+        m_sedentary.setQuiet(quietHour(localHour, m_settings.quietStartHour,
+                                       m_settings.quietEndHour));
+    }
+
     if (!m_clockStarted || nowUs < m_lastNowUs) {
         m_clockStarted = true;
         m_nextMinuteUs = nowUs + kMinuteUs;
@@ -47,6 +60,7 @@ void AppController::tick(int64_t nowUs, uint32_t deviceSteps) {
     if (delta > 0) {
         m_sedentary.onStep(static_cast<int>(delta), nowUs);
     }
+    m_step.observeBoardSteps(deviceSteps, nowUs);
 
     // 追平错过的整分钟；时间戳用计划触发点，避免主循环偶尔阻塞改变计时。
     while (nowUs >= m_nextMinuteUs) {

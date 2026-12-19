@@ -518,7 +518,7 @@ RESULT: OK (0 error, 0 warning)
 
 ## 6. 接上 A：三处接线 + 一个转发
 
-`AppController` 现在没有 UI 成员，`begin()`/`tick()` 里是 TODO。不接线，`UiBridge` 永远不会被构造，屏幕只有 LVGL 默认灰底。
+当前装配入口是 `main/ui_port.cpp` 的 `hb_ui_start()`。`AppController` 仍然不持有 UI 成员，只负责业务状态、板载步数和震动；`UiBridge`、LVGL 任务和屏幕端口都在 `main` 侧装配。下面按现在的代码列出接线，旧版“把 UI 放进 AppController”的示例已经作废。
 
 先解释为什么必须转发，而不是在按键回调里直接 `lv_label_set_text`：
 
@@ -528,108 +528,65 @@ RESULT: OK (0 error, 0 warning)
 
 所以链路是：**发布者任务 → EventBus → UiBridge::onEvent → 队列 → ui_task tick → LVGL**。少任何一段，按键和告警都到不了界面。
 
-### 6.1 改动一：`app_controller.h` 加成员
+### 6.1 业务层：`AppController` 只做业务
 
-```diff
---- a/components/hb_app/include/app/app_controller.h
-+++ b/components/hb_app/include/app/app_controller.h
-@@ -1,7 +1,12 @@
- #pragma once
- 
-+#include <memory>
-+
-+#include "app/ui_bridge.h"
- #include "common/settings.h"
- #include "service/event_bus.h"
- #include "service/sedentary_service.h"
- #include "service/step_service.h"
-+#include "ui/port.h"
-@@
-     EventBus& m_bus;
-     Settings m_settings;
-     StepService m_step;
-     SedentaryService m_sedentary;
-+    hb::ui::Port m_port;
-+    hb::ui::BacklightPort m_backlight;
-+    std::unique_ptr<hb::app::UiBridge> m_ui;
- };
-```
+`AppController` 持有 `EventBus&`、`Settings`、`HapticService`、`StepService`、`SedentaryService` 和状态锁，不再持有 `UiBridge`。`begin()` 打开默认佩戴并做一次 300 ms 自检；`tick(nowUs, deviceSteps, localHour)` 负责：
 
-为什么用 `unique_ptr`：`UiBridge` 头文件很重（带 7 个页面），放值成员会把整棵包含树拖进所有 include `app_controller.h` 的地方；指针还能让构造顺序可控。
+- 用累计步数增量喂久坐状态机，并调用 `m_step.observeBoardSteps()` 更新步频；
+- 用 `localHour` 驱动免打扰；-1 表示系统时间未同步；
+- 追平错过的整分钟，并按 `isAlerting()` 推进震动节奏。
 
-### 6.2 改动二：`begin()` 里建桥并注入端口
+`AppController::stateMutex()` 是业务状态锁，UI 回调和主循环必须共用这一把。
+
+### 6.2 装配：`main/ui_port.cpp`
 
 ```cpp
-// 1) 临界区：绑定 esp_lvgl_port 的递归锁。
-m_port.lock = []() { lvgl_port_lock(0); };
-m_port.unlock = []() { lvgl_port_unlock(); };
+static BoardHapticOutput motor;
+motor.init();
+static hb::EventBus bus;
+static hb::AppController app(bus, &motor);
+app.begin();
 
-// 2) 背光：函数名以 C 的实现为准；当前仓库还没有背光封装。
-m_backlight.setPct = [](int pct) { board_backlight_set(pct); };
-
-// 3) 建桥。四个引用必须是同一套实例，否则设置改了服务不认。
-m_ui = std::make_unique<hb::app::UiBridge>(m_bus, m_step, m_sedentary, m_settings);
-if (!m_ui->begin(lv_screen_active(), m_port, m_backlight)) {
-    ESP_LOGE(kTag, "ui begin failed (no host screen?)");
-    return false;
-}
-
-// 4) 把界面关心的事件转发进队列。回调在发布者线程执行，只做入队。
-static constexpr hb::EventType kUiEvents[] = {
-    hb::EventType::KeyShort,      hb::EventType::KeyLong,
-    hb::EventType::KeyVeryLong,   hb::EventType::Alert,
-    hb::EventType::UserStandUp,   hb::EventType::Snooze,
-    hb::EventType::AlertTimeout,  hb::EventType::WearChanged,
-    hb::EventType::AlertCleared,
-};
-for (hb::EventType type : kUiEvents) {
-    m_bus.subscribe(type, [this](const hb::Event& event) {
-        if (m_ui) {
-            m_ui->onEvent(event);
-        }
-    });
-}
+// 显示、触摸、IMU 任务初始化完成后：
+static app::UiBridge bridge(bus, app.stepService(), app.sedentaryService(), app.settings(),
+                            app.haptics(), app.stateMutex());
+bus.subscribe(hb::EventType::Alert, [](const hb::Event& event) {
+    bridge.onEvent(event);
+});
+bus.subscribe(hb::EventType::AlertCleared, [](const hb::Event& event) {
+    bridge.onEvent(event);
+});
 ```
+
+`UiBridge` 的 `haptics` 和 `stateMutex` 是必传引用；`nowUs` 默认取 monotonic `esp_timer_get_time()`，仿真可注入夹具时钟。业务事件只在 `Alert` / `AlertCleared` 上经总线转发，触摸按钮直接走 `UiCallbacks`；仿真夹具为了覆盖面会转发更多事件类型。
 
 三个前提：
 
 - `lv_screen_active()` 必须已经有屏。显示和触摸由 C 通过 `esp_lvgl_port` 注册，**先初始化显示，再建桥**。
 - LVGL 9 用 `lv_screen_active()`；`lv_scr_act()` 是 LVGL 8 的名字，合并旧文档代码时特别注意。
-- `m_port`/`m_backlight` 必须比 `m_ui` 活得久。它们是 `AppController` 的成员，没问题；如果改成局部变量，`UiService` 里存的是指针，立刻悬空。
+- `UiBridge::begin()` 会把传入的 `Port` / `BacklightPort` 拷进自己的 `m_port` / `m_backlight`，`UiService` 存的是这两个成员的地址，所以 main 里传局部值即可；不要手工把配置对象指向会先析构的临时对象。
 
-### 6.3 改动三：`tick()` 里驱动
-
-```cpp
-void AppController::tick() {
-    // ... 先跑业务服务：读传感器、更新计步/久坐状态 ...
-    if (m_ui) {
-        m_ui->tick(lv_tick_get());  // 内部：setModel(buildModel()) + UiService::tick
-    }
-}
-```
-
-`ui_task` 的循环（A 负责创建）：
+### 6.3 主循环
 
 ```cpp
-for (;;) {
-    if (lvgl_port_lock(200)) {
-        controller.tick();       // 含 UiBridge::tick
-        lvgl_port_unlock();
-    }
-    vTaskDelay(pdMS_TO_TICKS(16));  // 约 60 Hz 上限，16–33 ms 均可
-}
+const int64_t now_us = esp_timer_get_time();
+const uint32_t now_ms = static_cast<uint32_t>(now_us / 1000);
+const uint32_t steps = hb_imu_steps();
+app.tick(now_us, steps, localHourUtc8());
+bridge.tick(now_ms, steps);
+vTaskDelay(pdMS_TO_TICKS(20));
 ```
 
-`UiService::tick` 内部还会用 `Port` 再加一次锁。esp_lvgl_port 的锁是递归的，同任务重入不会死锁；这样即使有人在别处直接调 `tick`，也不至于把 LVGL 弄坏。
+`AppController::tick()` 只在业务锁内改状态，随后立即释放；`bridge.tick()` 再短暂拿业务锁读快照，之后由 `UiService::tick` 通过 `Port` 拿 LVGL 锁。这样主循环不会在等 LVGL 锁时持有业务锁。按钮回调在 LVGL 任务里执行时先拿 LVGL 锁，再短暂拿同一把业务锁，两边不会形成锁反转。
 
 ### 6.4 漏了会怎样
 
 | 漏掉的部分 | 症状 | 排查 |
 | --- | --- | --- |
-| 头文件成员 | 编译不过；或用了局部 `UiBridge`，begin 后立刻析构 | 看 `m_ui` 生命周期 |
+| `UiBridge` 生命周期 | 用了局部桥，循环前就析构，屏幕不刷新 | 确认桥在主循环期间一直存活 |
 | `begin()` | 屏上只有默认灰底，没有状态栏/页点 | 在 begin 后打日志确认返回 true |
 | `tick()` | 首帧之后不再刷新；时间不走、步数不动 | 在 tick 里计数，确认 16–33 ms 一次 |
-| EventBus 转发 | 屏正常但按键无反应、久坐弹窗不出现 | 在 `UiBridge::onEvent` 打日志，看事件有没有到 |
+| Alert / AlertCleared 转发 | 屏正常但久坐弹窗不出现、离开提醒后弹窗残留 | 在 `UiBridge::onEvent` 打日志，看事件有没有到 |
 
 ---
 

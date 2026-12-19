@@ -17,8 +17,9 @@ public:
     explicit AppController(EventBus& bus, HapticOutput* hapticOutput = nullptr);
 
     bool begin();
-    /// 主循环调用。nowUs 为单调时钟；deviceSteps 为板载计步器的累计步数。
-    void tick(int64_t nowUs, uint32_t deviceSteps = 0);
+    /// 主循环调用。nowUs 为单调时钟；deviceSteps 为板载计步器的累计步数；
+    /// localHour 为本地小时（0–23），-1 表示系统时间无效、不切换免打扰。
+    void tick(int64_t nowUs, uint32_t deviceSteps = 0, int localHour = -1);
 
     StepService& stepService() { return m_step; }
     SedentaryService& sedentaryService() { return m_sedentary; }
