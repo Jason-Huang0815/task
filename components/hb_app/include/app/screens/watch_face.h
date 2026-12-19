@@ -31,6 +31,16 @@ private:
     lv_obj_t* m_steps = nullptr;
     lv_obj_t* m_hr = nullptr;
     lv_obj_t* m_temp = nullptr;
+
+    // 上一次真正渲染的原始值；只有原始值变了才重新格式化并写控件。
+    // 每秒 tick 时大部分字段不变，setText 的判等则作为第二道防线。
+    bool m_hasRendered = false;
+    uint32_t m_lastEpoch = 0;
+    uint16_t m_lastSteps = 0;
+    bool m_lastHrShown = false;
+    uint8_t m_lastHr = 0;
+    bool m_lastTempShown = false;
+    int16_t m_lastTemp = 0;
 };
 
 }  // namespace app

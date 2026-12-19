@@ -3,6 +3,8 @@
 #include "ui/fonts.h"
 #include "ui/theme.h"
 
+#include <cstring>
+
 // 控件工厂实现：所有对象都挂到 parent，坐标是 parent 内的绝对坐标。
 // 样式一律逐项设置，不定义全局 lv_style_t，页面之间互不影响。
 
@@ -163,18 +165,31 @@ void setText(lv_obj_t* label, const char* text) {
     if (label == nullptr) {
         return;
     }
-    lv_label_set_text(label, text != nullptr ? text : "");
+    const char* next = text != nullptr ? text : "";
+    const char* current = lv_label_get_text(label);
+    if (current != nullptr && std::strcmp(current, next) == 0) {
+        return;
+    }
+    lv_label_set_text(label, next);
 }
 
 void setColor(lv_obj_t* obj, Ink color) {
     if (obj == nullptr) {
         return;
     }
-    lv_obj_set_style_bg_color(obj, lv_color_hex(ink(color)), 0);
+    const lv_color_t wanted = lv_color_hex(ink(color));
+    if (lv_color_eq(lv_obj_get_style_bg_color(obj, LV_PART_MAIN), wanted)) {
+        return;
+    }
+    lv_obj_set_style_bg_color(obj, wanted, 0);
 }
 
 void setVisible(lv_obj_t* obj, bool visible) {
     if (obj == nullptr) {
+        return;
+    }
+    const bool hidden = lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    if (visible != hidden) {
         return;
     }
     if (visible) {
@@ -193,6 +208,9 @@ void setArcPercent(lv_obj_t* arc, int percent) {
     }
     if (percent > 100) {
         percent = 100;
+    }
+    if (lv_arc_get_value(arc) == percent) {
+        return;
     }
     lv_arc_set_value(arc, percent);
 }
@@ -272,8 +290,13 @@ void setBatteryPercent(lv_obj_t* battery, int percent, Ink fill) {
     if (width < 1) {
         width = 1;
     }
+    const lv_color_t wanted = lv_color_hex(ink(fill));
+    if (lv_obj_get_style_width(bar, LV_PART_MAIN) == width &&
+        lv_color_eq(lv_obj_get_style_bg_color(bar, LV_PART_MAIN), wanted)) {
+        return;
+    }
     lv_obj_set_width(bar, width);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(ink(fill)), 0);
+    lv_obj_set_style_bg_color(bar, wanted, 0);
 }
 
 }  // namespace hb::ui

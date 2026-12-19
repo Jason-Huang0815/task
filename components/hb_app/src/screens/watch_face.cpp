@@ -31,6 +31,8 @@ int percentOf(uint32_t value, uint32_t total) {
 }  // namespace
 
 void WatchFace::onCreate(lv_obj_t* parent) {
+    // 换主题会重建页面并再次调用 onCreate；旧缓存不能沿用到新控件上。
+    m_hasRendered = false;
     ui::makeLabel(parent, "现在", ui::textFont(), ui::Ink::Muted, 48, 58);
     m_time = ui::makeValue(parent, ui::clockFont(), ui::Ink::Text, 40, 90);
     ui::makeHairline(parent, 48, 232, 360, ui::Ink::CardBorder);
@@ -73,33 +75,57 @@ void WatchFace::onEvent(const hb::Event& event) { (void)event; }
 
 void WatchFace::refresh(const ui::Model& model) {
     char buffer[48];
-    if (ui::fmtClock(model.epochSec, buffer, sizeof(buffer))) {
-        ui::setText(m_time, buffer);
-    }
-    if (ui::fmtDate(model.epochSec, buffer, sizeof(buffer))) {
-        ui::setText(m_date, buffer);
-    }
-    if (ui::fmtWeekday(model.epochSec, buffer, sizeof(buffer))) {
-        ui::setText(m_weekday, buffer);
-    }
-    if (ui::fmtSteps(model.steps, buffer, sizeof(buffer))) {
-        ui::setText(m_steps, buffer);
-    }
-    if (ui::fmtHr(model, buffer, sizeof(buffer))) {
-        ui::setText(m_hr, buffer);
-    }
-    if (ui::fmtTemp(model, buffer, sizeof(buffer))) {
-        ui::setText(m_temp, buffer);
+    if (!m_hasRendered || model.epochSec != m_lastEpoch) {
+        if (ui::fmtClock(model.epochSec, buffer, sizeof(buffer))) {
+            ui::setText(m_time, buffer);
+        }
+        if (ui::fmtDate(model.epochSec, buffer, sizeof(buffer))) {
+            ui::setText(m_date, buffer);
+        }
+        if (ui::fmtWeekday(model.epochSec, buffer, sizeof(buffer))) {
+            ui::setText(m_weekday, buffer);
+        }
+        m_lastEpoch = model.epochSec;
     }
 
-    const int percent = percentOf(model.steps, 8000);
-    char goal[48];
-    std::snprintf(goal, sizeof(goal), "今日目标 8 000 步 · 已完成 %d%%", percent);
-    ui::setText(m_goalText, goal);
-    if (m_goalFill != nullptr) {
-        const int width = (kGoalTrackW * percent) / 100;
-        lv_obj_set_width(m_goalFill, width < 6 ? 6 : width);
+    if (!m_hasRendered || model.steps != m_lastSteps) {
+        if (ui::fmtSteps(model.steps, buffer, sizeof(buffer))) {
+            ui::setText(m_steps, buffer);
+        }
+        const int percent = percentOf(model.steps, 8000);
+        char goal[48];
+        std::snprintf(goal, sizeof(goal), "今日目标 8 000 步 · 已完成 %d%%", percent);
+        ui::setText(m_goalText, goal);
+        if (m_goalFill != nullptr) {
+            const int width = (kGoalTrackW * percent) / 100;
+            ui::setVisible(m_goalFill, width > 0);
+            lv_obj_set_width(m_goalFill, width);
+        }
+        m_lastSteps = model.steps;
     }
+
+    // 数值无效时只显示占位符，原始传感器数值变化不应引发重绘。
+    const bool hrShown = model.hrPageEnabled && model.hrValid;
+    const uint8_t hr = hrShown ? model.hr : 0;
+    if (!m_hasRendered || hrShown != m_lastHrShown || (hrShown && hr != m_lastHr)) {
+        if (ui::fmtHr(model, buffer, sizeof(buffer))) {
+            ui::setText(m_hr, buffer);
+        }
+        m_lastHrShown = hrShown;
+        m_lastHr = hr;
+    }
+
+    const bool tempShown = model.tempPageEnabled && model.tempValid;
+    const int16_t temp = tempShown ? model.tempX100 : 0;
+    if (!m_hasRendered || tempShown != m_lastTempShown || (tempShown && temp != m_lastTemp)) {
+        if (ui::fmtTemp(model, buffer, sizeof(buffer))) {
+            ui::setText(m_temp, buffer);
+        }
+        m_lastTempShown = tempShown;
+        m_lastTemp = temp;
+    }
+
+    m_hasRendered = true;
 }
 
 }  // namespace app
