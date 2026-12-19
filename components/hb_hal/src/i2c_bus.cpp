@@ -10,6 +10,9 @@ namespace {
 const char* kTag = "i2c";
 constexpr int kRetries = 3;
 constexpr int kTimeoutMs = 50;
+/// SCL 拉伸等待上限。IDF 默认只有 2 ms（I2C_LL_SCL_WAIT_US_VAL_DEFAULT），从机偶发拉伸就被判成
+/// 超时；IDF 自己的 i2c_master_probe 用的就是 20 ms，这里对齐，避免把正常拉伸当成总线故障。
+constexpr uint32_t kSclWaitUs = 20000;
 }  // namespace
 
 I2CBus& I2CBus::instance() {
@@ -71,6 +74,7 @@ i2c_master_dev_handle_t I2CBus::deviceFor(uint8_t addr) {
     cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
     cfg.device_address = addr;
     cfg.scl_speed_hz = m_hz;
+    cfg.scl_wait_us = kSclWaitUs;
 
     i2c_master_dev_handle_t handle = nullptr;
     if (i2c_master_bus_add_device(m_bus, &cfg, &handle) != ESP_OK) {
@@ -92,12 +96,17 @@ bool I2CBus::read(uint8_t addr, uint8_t reg, uint8_t* buf, size_t len) {
         return false;
     }
 
+    esp_err_t err = ESP_OK;
     for (int attempt = 0; attempt < kRetries; ++attempt) {
-        if (i2c_master_transmit_receive(dev, &reg, 1, buf, len, kTimeoutMs) == ESP_OK) {
+        err = i2c_master_transmit_receive(dev, &reg, 1, buf, len, kTimeoutMs);
+        if (err == ESP_OK) {
+            ++m_stats.reads;
             return true;
         }
     }
-    ESP_LOGE(kTag, "read 0x%02X reg 0x%02X failed", addr, reg);
+    m_stats.lastErr = err;
+    ESP_LOGE(kTag, "read 0x%02X reg 0x%02X failed: %s（累计失败 %u 次）", addr, reg,
+             esp_err_to_name(err), static_cast<unsigned>(++m_stats.fails));
     return false;
 }
 
@@ -119,13 +128,23 @@ bool I2CBus::writeBytes(uint8_t addr, uint8_t reg, const uint8_t* data, size_t l
         return false;
     }
 
+    esp_err_t err = ESP_OK;
     for (int attempt = 0; attempt < kRetries; ++attempt) {
-        if (i2c_master_transmit(dev, buffer, len + 1, kTimeoutMs) == ESP_OK) {
+        err = i2c_master_transmit(dev, buffer, len + 1, kTimeoutMs);
+        if (err == ESP_OK) {
+            ++m_stats.writes;
             return true;
         }
     }
-    ESP_LOGE(kTag, "write 0x%02X reg 0x%02X failed", addr, reg);
+    m_stats.lastErr = err;
+    ESP_LOGE(kTag, "write 0x%02X reg 0x%02X failed: %s（累计失败 %u 次）", addr, reg,
+             esp_err_to_name(err), static_cast<unsigned>(++m_stats.fails));
     return false;
+}
+
+I2CBus::Stats I2CBus::stats() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_stats;
 }
 
 void I2CBus::scan() const {
