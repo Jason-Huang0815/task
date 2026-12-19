@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <mutex>
 
 #include "app/app_controller.h"
 #include "app/screens/alert_overlay.h"
@@ -30,8 +32,11 @@ namespace app {
 class UiBridge {
 public:
     /// settings 必须与 StepService / SedentaryService 用的是同一个实例，否则阈值改动不生效。
+    /// stateMutex 与 AppController::stateMutex() 是同一把锁；nowUs 供仿真注入假时钟。
     UiBridge(hb::EventBus& bus, hb::StepService& steps, hb::SedentaryService& sedentary,
-             hb::Settings& settings);
+             hb::Settings& settings, hb::HapticService* haptics = nullptr,
+             std::recursive_mutex* stateMutex = nullptr,
+             std::function<int64_t()> nowUs = {});
 
     bool begin(lv_obj_t* statusHost, const ui::Port& port, const ui::BacklightPort& backlight);
 
@@ -50,6 +55,8 @@ public:
 
 private:
     ui::Model buildModel(uint32_t steps) const;
+    std::unique_lock<std::recursive_mutex> lockState() const;
+    int64_t nowUs() const;
     ui::UiCallbacks makeCallbacks();
     void publish(hb::EventType type, int32_t value, hb::AlertKind alert = hb::AlertKind::None);
 
@@ -57,6 +64,9 @@ private:
     hb::StepService& m_steps;
     hb::SedentaryService& m_sedentary;
     hb::Settings& m_settings;
+    hb::HapticService* m_haptics;
+    std::recursive_mutex* m_stateMutex;
+    std::function<int64_t()> m_nowUs;
 
     ui::Port m_port;
     ui::BacklightPort m_backlight;

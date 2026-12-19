@@ -14,6 +14,7 @@
 #include "lcd.h"
 #include "rgblcd.h"
 #include "touch.h"
+#include "vib.h"
 #include "xl9555.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -131,4 +132,25 @@ int hb_bsp_touch_scan(uint16_t *x, uint16_t *y)
 void hb_bsp_backlight(int on)
 {
     LCD_BL(on ? 1 : 0);
+}
+
+/* ---- 振动马达：EGG 能力已收进总项目的 hb_bsp/VIB，不再依赖 EGG ---- */
+esp_err_t hb_bsp_motor_init(void)
+{
+    return vib_init();
+}
+
+void hb_bsp_motor_pulse(uint8_t percent, uint32_t ms)
+{
+    vib_pulse(percent, ms);
+}
+
+void hb_bsp_motor_stop(void)
+{
+    vib_stop();
+}
+
+bool hb_bsp_motor_is_active(void)
+{
+    return vib_is_active();
 }

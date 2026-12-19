@@ -27,7 +27,7 @@ struct UiConfig {
 /// 界面层与业务层的唯一交界：所有按钮动作都从这里出去，不直接调 service。
 struct UiCallbacks {
     std::function<void()> standUp;   // "我起来了"/弹窗"已起身"
-    std::function<void()> snooze;    // "稍后 10 分钟"
+    std::function<bool()> snooze;    // "稍后 10 分钟"；接受才返回 true
     std::function<void()> syncNow;   // 设置页"立即同步"
     std::function<void(int)> setBrightness;
     std::function<void(int)> setThreshold;

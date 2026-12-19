@@ -17,6 +17,7 @@ enum class EventType : uint8_t {
     KeyLong,
     KeyVeryLong,
     WearChanged,
+    AlertCleared,
 };
 
 enum class AlertKind : uint8_t {

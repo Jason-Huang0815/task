@@ -53,8 +53,8 @@ flowchart BT
 
 ## 2. 运行时设计（目标形态）
 
-> 当前骨架只实现了同步调用的 `StepService` / `SedentaryService`，
-> 任务与队列在 P2 接入，下表是目标值，不是现状。
+> 下表是完整多任务架构的目标值，不是现状。当前根固件由 `esp_lvgl_port` 建 UI 任务，
+> 主循环调用 `AppController::tick()` 推进久坐计时/震动策略并刷新界面；尚未创建下表全部业务任务。
 
 | 任务 | 优先级 | 核心 | 栈 | 周期 | 职责 |
 | --- | --- | --- | --- | --- | --- |
@@ -65,6 +65,24 @@ flowchart BT
 | `record_task` | 1 | 0 | 4 KB | 60 s | 聚合记录、写 LittleFS |
 | `sync_task` | 2 | 0 | 6 KB | 5 min | Wi-Fi 同步、游标 |
 | `button_task` | 3 | 0 | 3 KB | 10 ms | 消抖、短按/长按 |
+
+### 2.1 马达与久坐提醒的真实链路
+
+```text
+LEDC PWM ── HapticOutput 适配 ── HapticService ── AppController::tick()
+                                      │                   ^
+设置页改档 ── UiBridge::setVibration ─┘                   │ 单调时钟 / 板载步数
+                        │                          SedentaryService ── Alert / AlertCleared ── EventBus
+                        └─ 150 ms 反馈                           │                       │
+                                                           久坐震动节奏             UI 事件队列 → 弹窗
+```
+
+- 硬件细节只在 `components/hb_bsp/VIB`；`hb_service/HapticService` 只决定强度/时长/节奏，可在主机用假马达测试；UI 与硬件之间由 `main/ui_port.cpp` 注入适配器，不把 `esp_*` 或 `vib_*` 写进界面层。
+- `AppController::begin()` 执行 300 ms 自检并默认切到已佩戴；当前硬件没有戴脱传感器，后续接入后改由真实佩戴状态控制。`tick()` 用单调时钟追平每个整分钟，喂入板载步数增量，并把 `Alerting` 状态同步给震动策略。
+- 进入久坐提醒时震动策略发两次 250 ms 脉冲（间隔 150 ms），停 1800 ms 后重复。服务离开 `Alerting` 后立即 `stop()`，覆盖起身、稍后、超时、30 步活动、摘下和免打扰。
+- `SedentaryService` 通过 `EventBus` 发布 `Alert` 和 `AlertCleared`；两者都在 `ui_port` 订阅后投进 UI 队列。`Alert` 打开弹窗，`AlertCleared` 仅关闭同类型弹窗，显示层不直接调业务服务。
+- `AppController::stateMutex()` 是业务状态锁：主循环 `tick()` 与 LVGL 任务里的 `UiBridge` 按钮/模型回调共用。`UiBridge::tick()` 只在读模型时短暂持锁，不在等待 LVGL 锁期间持有，避免锁反转。
+- 马达运行时 `imu_sample` 给 `StepDetector::muteFrom()` 续期，屏蔽时长 0.30 s，覆盖震动及停振后的计步干扰。设置档位由 0–3 映射到 0/35/70/100%，实际 PWM 为 10 kHz / 10 bit。
 
 并发约束：
 
@@ -136,7 +154,7 @@ stateDiagram-v2
 规则细节：
 
 - 有效活动 = 5 min 内步数 ≥ 30 或达到中等活动强度；
-- 稍后最多 3 次，超过后只保留“已起身”；
+- 稍后最多 3 次；超过后仍保持提醒，仅“已起身”或有效活动能结束本次提醒，不会静默丢掉马达；
 - 提醒 60 s 无操作自动视为“稍后”；
 - 计时用单调时钟，改系统时间不能绕过提醒。
 
@@ -200,6 +218,7 @@ stateDiagram-v2
 | P2 | `components/hb_service/sensor_hub.*` | 采样任务、队列、自检 |
 | P3 | `components/hb_service/step_service.cpp` | CSV 回放调参、马达屏蔽 |
 | P3 | `components/hb_service/sedentary_service.cpp` | 免打扰、稍后边界 |
+| 已完成 | `hb_bsp/VIB`、`hb_service/haptic_service.cpp` | EGG 马达内置、自检/调档反馈、久坐提醒震动、停振与计步屏蔽 |
 | P4 | `components/hb_ui/`、`components/hb_app/screens/` | 六页面、字体、弹窗 |
 | P5 | `components/hb_service/record_store.*` | LittleFS、游标、NVS |
 | P5 | `main/app_main.cpp` | 看门狗、任务创建 |

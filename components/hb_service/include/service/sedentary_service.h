@@ -33,7 +33,8 @@ public:
     void onStep(int steps, int64_t nowUs);
 
     void onUserStandUp(int64_t nowUs);
-    void onSnooze(int64_t nowUs);
+    /// 进入稍后状态返回 true；只剩提醒态被拒（次数用完）时返回 false。
+    bool onSnooze(int64_t nowUs);
     void onAlertTimeout(int64_t nowUs);  // 60 s 无操作，等同稍后
 
     SitState state() const { return m_state; }

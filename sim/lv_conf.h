@@ -1,6 +1,7 @@
 /**
  * 仿真专用 lv_conf.h —— 只给 sim/ 用，固件里用的是 ESP-IDF 的 menuconfig。
- * 与固件的关键差异只有两条：LV_USE_WINDOWS（有窗口）和 LV_USE_SNAPSHOT（能截图）。
+ * 与固件的关键差异：LV_USE_SNAPSHOT（能截图）和关闭 LVGL 自带 Win32 驱动。
+ * 交互窗口由 sim_app.cpp 自己把离屏帧贴到 Win32 窗口，不依赖该驱动。
  */
 #ifndef LV_CONF_H
 #define LV_CONF_H
@@ -16,9 +17,9 @@
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
 #define LV_LOG_PRINTF 1
 
-/* 后端：Win32 窗口 + 鼠标键盘；截图用于场景回归 */
-#define LV_USE_OS LV_OS_WINDOWS
-#define LV_USE_WINDOWS 1
+/* 单线程离屏渲染；截图与交互窗口共用同一帧，不需要 LVGL 的 Win32 驱动 */
+#define LV_USE_OS LV_OS_NONE
+#define LV_USE_WINDOWS 0
 #define LV_USE_SNAPSHOT 1
 
 /* 布局 */

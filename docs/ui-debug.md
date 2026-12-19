@@ -580,6 +580,7 @@ static constexpr hb::EventType kUiEvents[] = {
     hb::EventType::KeyVeryLong,   hb::EventType::Alert,
     hb::EventType::UserStandUp,   hb::EventType::Snooze,
     hb::EventType::AlertTimeout,  hb::EventType::WearChanged,
+    hb::EventType::AlertCleared,
 };
 for (hb::EventType type : kUiEvents) {
     m_bus.subscribe(type, [this](const hb::Event& event) {
@@ -665,7 +666,7 @@ for (;;) {
 | 对象 | 要什么 | 为什么 |
 | --- | --- | --- |
 | B | 按键 GPIO4 的消抖参数、短按/长按/超长按阈值、事件发布位置 | 决定 `KeyShort/KeyLong/KeyVeryLong` 的时序与手感 |
-| D | 久坐阈值、稍后分钟数、`Alert` 的发布点与 `SitState` 映射 | 弹窗 60 s、页面进度环、状态文字都依赖它 |
+| D | 久坐阈值、稍后分钟数、`Alert` / `AlertCleared` 的发布点与 `SitState` 映射 | 弹窗 60 s、页面进度环、状态文字都依赖它 |
 | F | 设置持久化时机（何时 `nvs_commit`）、电量 ADC 来源、整机测试用例编号 | 改亮度重启是否保留、状态栏电量是否真实 |
 
 ---

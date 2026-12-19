@@ -36,6 +36,18 @@ int countChildren(lv_obj_t* obj) {
     return obj == nullptr ? 0 : static_cast<int>(lv_obj_get_child_count(obj));
 }
 
+void driveToSedentaryAlert(sim::Fixture& fixture) {
+    fixture.sedentary().setWorn(true);
+    fixture.sedentary().setQuiet(false);
+    const int threshold = fixture.ui().snapshot().thresholdMin > 0
+                              ? fixture.ui().snapshot().thresholdMin
+                              : 45;
+    for (int i = 0; i < threshold + 1; ++i) {
+        fixture.sedentary().onMinuteTick(static_cast<int64_t>(fixture.nowMs()) * 1000);
+        fixture.step();
+    }
+}
+
 // 1. 上电默认落在表盘，且状态栏有 HH:MM
 void scenarioBoot(sim::Fixture& fixture, sim::Checks& checks) {
     toHome(fixture);
@@ -102,18 +114,19 @@ void scenarioKeys(sim::Fixture& fixture, sim::Checks& checks) {
 void scenarioSedentaryAlert(sim::Fixture& fixture, sim::Checks& checks) {
     toHome(fixture);
     // 真实路径：SedentaryService 自己计时，到阈值后 publish Alert（AppController 在真机上就是这么泵的）
-    fixture.sedentary().setWorn(true);
-    fixture.sedentary().setQuiet(false);
-    const int threshold = fixture.ui().snapshot().thresholdMin > 0
-                              ? fixture.ui().snapshot().thresholdMin
-                              : 45;
-    for (int i = 0; i < threshold + 1; ++i) {
-        fixture.sedentary().onMinuteTick(static_cast<int64_t>(fixture.nowMs()) * 1000);
-        fixture.step();
-    }
+    driveToSedentaryAlert(fixture);
     const bool dialogShown = countChildren(fixture.ui().dialogLayer()) > 0;
     checks.expect(dialogShown, "久坐到阈值后弹出提醒");
     checks.expect(fixture.nav().locked(), "弹窗期间导航被锁定");
+    const auto& pulses = fixture.hapticOutput().pulses;
+    checks.expect(!pulses.empty(), "久坐提醒真实启动马达");
+    if (!pulses.empty()) {
+        checks.expect(pulses[0].percent ==
+                          hb::HapticService::percentForLevel(fixture.settings().vibrationLevel),
+                      "提醒强度跟随设置档位");
+        checks.expect(pulses[0].durationMs == hb::HapticService::kAlertPulseMs,
+                      "久坐提醒发出 250 ms 脉冲");
+    }
 
     const PageId before = fixture.nav().current();
     fixture.publish(hb::EventType::KeyShort);
@@ -129,18 +142,123 @@ void scenarioStandUp(sim::Fixture& fixture, sim::Checks& checks) {
     checks.expect(clicked, "点到了“已起身”");
     checks.expect(countChildren(fixture.ui().dialogLayer()) == 0, "点“已起身”后弹窗关闭");
     checks.expect(!fixture.nav().locked(), "弹窗关闭后导航解锁");
+    checks.expect(fixture.hapticOutput().stopCalls > 0, "起身后立即停振");
+    const size_t stoppedPulses = fixture.hapticOutput().pulses.size();
+    fixture.advance(3000);
+    checks.expect(fixture.hapticOutput().pulses.size() == stoppedPulses,
+                  "起身后不再重复发提醒脉冲");
 }
 
-// 6. 再提醒一次，点“稍后 10 分钟”
+// 6. 稍后次数用完时保留弹窗和震动；起身才收尾。
 void scenarioSnooze(sim::Fixture& fixture, sim::Checks& checks) {
     toHome(fixture);
-    fixture.publish(hb::EventType::Alert, 45, hb::AlertKind::Sedentary);
+    driveToSedentaryAlert(fixture);
+    checks.expect(fixture.sedentary().isAlerting(), "久坐状态再次进入 Alerting");
+    checks.expect(countChildren(fixture.ui().dialogLayer()) > 0, "真实 Alert 后弹窗出现");
+
+    const int maxSnooze = fixture.settings().maxSnooze;
+    const uint32_t snoozeMs = static_cast<uint32_t>(fixture.settings().snoozeMin) * 60000u;
+    for (int i = 0; i < maxSnooze; ++i) {
+        const bool clicked = fixture.click("稍后 10 分钟");
+        checks.expect(clicked, "点到了“稍后 10 分钟”");
+        checks.expect(fixture.sedentary().state() == hb::SitState::Snoozed,
+                      "稍后请求被接受");
+        checks.expect(countChildren(fixture.ui().dialogLayer()) == 0, "接受稍后后弹窗关闭");
+        checks.expect(!fixture.nav().locked(), "接受稍后后导航解锁");
+        fixture.advance(snoozeMs);
+        fixture.sedentary().onMinuteTick(static_cast<int64_t>(fixture.nowMs()) * 1000);
+        fixture.step();
+        checks.expect(fixture.sedentary().isAlerting(), "稍后到期后重新提醒");
+        checks.expect(countChildren(fixture.ui().dialogLayer()) > 0, "重新提醒时弹窗再次出现");
+    }
+    checks.expect(fixture.sedentary().snoozeCount() == maxSnooze, "稍后次数已达到上限");
+
+    const bool cappedClick = fixture.click("稍后 10 分钟");
+    checks.expect(cappedClick, "达到上限后按钮仍可点击，但不会离开提醒态");
+    checks.expect(fixture.sedentary().isAlerting(), "超过上限后仍保持 Alerting");
+    checks.expect(countChildren(fixture.ui().dialogLayer()) > 0, "被拒的稍后不关闭弹窗");
+    checks.expect(fixture.nav().locked(), "被拒的稍后仍锁定导航");
+    const size_t pulsesAtCap = fixture.hapticOutput().pulses.size();
+    fixture.advance(3000);
+    checks.expect(fixture.hapticOutput().pulses.size() > pulsesAtCap,
+                  "被拒的稍后不会静默停振");
+
+    checks.expect(fixture.click("已起身"), "次数用完后点“已起身”");
+    checks.expect(countChildren(fixture.ui().dialogLayer()) == 0, "起身后弹窗关闭");
+    checks.expect(!fixture.nav().locked(), "起身后导航解锁");
+    checks.expect(fixture.hapticOutput().stopCalls > 0, "起身后立即停振");
+}
+
+// 6.5 提醒期间达到 30 步：服务离开 Alerting，弹窗与震动都要立刻收尾。
+void scenarioStepsClearAlert(sim::Fixture& fixture, sim::Checks& checks) {
+    toHome(fixture);
+    driveToSedentaryAlert(fixture);
+    checks.expect(fixture.sedentary().isAlerting(), "进入提醒态");
+    checks.expect(countChildren(fixture.ui().dialogLayer()) > 0, "提醒弹窗出现");
+    const int stopsBefore = fixture.hapticOutput().stopCalls;
+
+    fixture.sedentary().onStep(30, static_cast<int64_t>(fixture.nowMs()) * 1000);
     fixture.step();
-    checks.expect(countChildren(fixture.ui().dialogLayer()) > 0, "注入 Alert 后弹窗出现");
-    const bool clicked = fixture.click("稍后 10 分钟");
-    checks.expect(clicked, "点到了“稍后 10 分钟”");
-    checks.expect(countChildren(fixture.ui().dialogLayer()) == 0, "点“稍后”后弹窗关闭");
-    checks.expect(!fixture.nav().locked(), "稍后之后导航解锁");
+    checks.expect(fixture.sedentary().state() == hb::SitState::Active,
+                  "30 步后服务离开 Alerting");
+    checks.expect(countChildren(fixture.ui().dialogLayer()) == 0,
+                  "AlertCleared 立即关闭久坐弹窗");
+    checks.expect(!fixture.nav().locked(), "弹窗关闭后导航解锁");
+    checks.expect(fixture.hapticOutput().stopCalls > stopsBefore, "30 步后立即停振");
+    const size_t pulsesAfter = fixture.hapticOutput().pulses.size();
+    fixture.advance(3000);
+    checks.expect(fixture.hapticOutput().pulses.size() == pulsesAfter,
+                  "离开提醒后不再重复发脉冲");
+}
+
+// 设置页强度按钮：每次真实改档只反馈一次，到 0 档停振，定时刷新不能误触发。
+void scenarioSettingHaptic(sim::Fixture& fixture, sim::Checks& checks) {
+    toHome(fixture);
+    for (int i = 0; i < 5; ++i) {
+        fixture.publish(hb::EventType::KeyShort);
+        fixture.step();
+    }
+    checks.expect(fixture.nav().current() == PageId::Settings, "进入设置页");
+
+    checks.expect(fixture.settings().vibrationLevel == 2, "初始为 2 档");
+    checks.expect(fixture.clickSettingStep("震动强度", "-"), "先点到强度 - 按钮降到 1 档");
+    checks.expect(fixture.settings().vibrationLevel == 1, "强度已降到 1 档");
+    fixture.hapticOutput().clear();
+
+    checks.expect(fixture.clickSettingStep("震动强度", "+"), "点到强度 + 按钮");
+    checks.expect(fixture.settings().vibrationLevel == 2, "强度从 1 档升到 2 档");
+    checks.expect(fixture.hapticOutput().pulses.size() == 1, "改档发出一次反馈脉冲");
+    if (!fixture.hapticOutput().pulses.empty()) {
+        checks.expect(fixture.hapticOutput().pulses[0].percent == 70, "2 档反馈为 70%");
+        checks.expect(fixture.hapticOutput().pulses[0].durationMs == 150, "反馈时长为 150 ms");
+    }
+    fixture.advance(100);
+    fixture.advance(100);
+    checks.expect(fixture.hapticOutput().pulses.size() == 1, "界面定时刷新不会重复振动");
+
+    checks.expect(fixture.clickSettingStep("震动强度", "+"), "点到强度 + 按钮升到 3 档");
+    checks.expect(fixture.hapticOutput().pulses.size() == 2, "3 档发出反馈脉冲");
+    if (fixture.hapticOutput().pulses.size() == 2) {
+        checks.expect(fixture.hapticOutput().pulses[1].percent == 100, "3 档反馈为 100%");
+    }
+    checks.expect(fixture.clickSettingStep("震动强度", "+"), "3 档上限仍可点击");
+    checks.expect(fixture.settings().vibrationLevel == 3, "上限被夹紧在 3 档");
+    checks.expect(fixture.hapticOutput().pulses.size() == 2, "无效改档不额外发脉冲");
+
+    checks.expect(fixture.clickSettingStep("震动强度", "-"), "降到 2 档");
+    checks.expect(fixture.clickSettingStep("震动强度", "-"), "降到 1 档");
+    checks.expect(fixture.clickSettingStep("震动强度", "-"), "降到 0 档");
+    checks.expect(fixture.settings().vibrationLevel == 0, "0 档已保存");
+    checks.expect(fixture.hapticOutput().stopCalls > 0, "0 档立即停振");
+    const size_t stoppedAtZero = fixture.hapticOutput().pulses.size();
+    checks.expect(fixture.clickSettingStep("震动强度", "-"), "0 档下限仍可点击");
+    checks.expect(fixture.hapticOutput().pulses.size() == stoppedAtZero, "0 档不再发脉冲");
+
+    fixture.hapticOutput().clear();
+    checks.expect(fixture.clickSettingStep("震动强度", "+"), "从 0 档恢复到 1 档");
+    checks.expect(fixture.clickSettingStep("震动强度", "+"), "从 1 档恢复到 2 档");
+    checks.expect(fixture.settings().vibrationLevel == 2, "测试结束恢复 2 档");
+    fixture.hapticOutput().clear();
 }
 
 // 7. 跌倒：15 s 倒计时结束后自动关闭，且不会自己触发求助
@@ -304,6 +422,8 @@ int main() {
     scenarioSedentaryAlert(fixture, checks);
     scenarioStandUp(fixture, checks);
     scenarioSnooze(fixture, checks);
+    scenarioStepsClearAlert(fixture, checks);
+    scenarioSettingHaptic(fixture, checks);
     scenarioFallTimeout(fixture, checks);
     scenarioModelRender(fixture, checks);
     scenarioEventStorm(fixture, checks);
@@ -311,7 +431,7 @@ int main() {
     scenarioFonts(fixture, checks);
 
     checks.dump("UI SIM");
-    const int cases = 11;
+    const int cases = 13;
     if (checks.failed() == 0) {
         std::printf("ALL UI SIM TESTS PASSED (%d cases, 0 failed)\n", cases);
         std::printf("截图目录: %s\n", sim::outputDir().c_str());

@@ -75,6 +75,7 @@ set(HB_APP_SRC
 
 set(HB_SERVICE_SRC
     "${REPO_ROOT}/components/hb_service/src/event_bus.cpp"
+    "${REPO_ROOT}/components/hb_service/src/haptic_service.cpp"
     "${REPO_ROOT}/components/hb_service/src/step_service.cpp"
     "${REPO_ROOT}/components/hb_service/src/sedentary_service.cpp"
 )

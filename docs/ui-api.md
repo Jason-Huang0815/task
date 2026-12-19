@@ -178,7 +178,7 @@ void MyScreen::refresh(const ui::Model& model) {
 
 1. 排空 `EventQueue`，逐个 `handleEvent`（先给活动页 `onEvent`，再处理按键/告警）。
 2. 取 `Model` 快照；`m_brightness > 0` 时把 `model.brightness` 下发背光（长按关屏的 0 不会被覆盖）。
-3. 弹窗倒计时：每秒回调一次；归零时若为久坐则先调 `snooze`，再 `dismissAlert`。
+3. 弹窗倒计时：每秒回调一次；归零时若为久坐则调 `snooze()`，返回 true 就关闭；次数用完则重置 60 s 并保留弹窗；跌倒或未接回调时直接关闭。
 4. 导航变化则 `showPage(animate=true)`，重建状态栏/页点/弹层。
 5. 每 1000 ms 或 `dirty` 时 `refresh(model)` + `updateChrome(model)`。
 
@@ -241,12 +241,14 @@ ui::UiService& ui();
 
 ## 6. `UiCallbacks`
 
-11 个 `std::function`，是界面唯一能“出去”的通道。页面不直接调 service。
+12 个 `std::function`，是界面唯一能“出去”的通道。页面不直接调 service。
+
+业务状态由 `AppController::stateMutex()` 保护：主循环的 `tick()` 与 `UiBridge` 的模型读取、设置写入、起身/稍后回调使用同一把递归锁。`UiBridge::tick()` 只在读模型时短暂持锁，绝不在等待 LVGL 锁期间持有，避免与 LVGL 任务里的按钮回调形成锁反转。
 
 | 回调 | 触发场景 | 由谁实现 | 超时/未实现时 |
 | --- | --- | --- | --- |
 | `standUp()` | 久坐页「我起来了」；久坐弹窗主按钮「已起身」；跌倒弹窗主按钮「我没事」（复用） | `UiBridge`：`sedentary.onUserStandUp(nowUs())` + `publish(UserStandUp)` + `dismissAlert` | 空实现时弹窗不关，久坐 60 s 到点会自动 `snooze` 并关闭 |
-| `snooze()` | 久坐页「稍后 10 分钟」；久坐弹窗次按钮 | `UiBridge`：`sedentary.onSnooze(nowUs())` + `publish(Snooze)` + `dismissAlert` | 空实现时 60 s 到点只关闭弹窗，状态机不进入 Snoozed |
+| `snooze()` | 久坐页「稍后 10 分钟」；久坐弹窗次按钮。返回 `bool`：界面应关闭为 true | `UiBridge`：`onSnooze` 接受则 `publish(Snooze)` + 关闭并返回 true；已离开 Alerting 也关闭；仅“仍在 Alerting 且次数用完”返回 false，保留弹窗与震动 | 空实现时 60 s 到点只关闭弹窗，状态机不进入 Snoozed |
 | `syncNow()` | 设置页「同步」 | `UiBridge` 当前只置 `m_syncState = 2`；真正同步由 F 替换 | 空实现时按钮无反馈，状态仍是「待同步」 |
 | `setBrightness(int pct)` | 设置页亮度 ±10，范围 1–100 | `UiBridge`：clamp 后写 `Settings.brightness` | 空实现时数值变了、背光不变 |
 | `setThreshold(int min)` | 设置页久坐阈值 ±5，范围 10–120 | `UiBridge`：写 `Settings.thresholdMin` | 空实现时显示变、久坐判定仍用旧阈值 |
@@ -259,7 +261,7 @@ ui::UiService& ui();
 
 两类弹窗的时限（`theme.h`：`kSnoozeSec = 60`、`kFallSec = 15`）：
 
-- **久坐 60 s**：倒计时归零 → 自动调 `snooze()` → `dismissAlert()`，即“自动稍后”。
+- **久坐 60 s**：倒计时归零 → 自动调 `snooze()`；接受则关闭并进入稍后，第三次之后被拒则重置 60 s，保留弹窗与震动。
 - **跌倒 15 s**：倒计时归零只关闭弹窗，**不会自动触发 `fallSos()`**。求助必须由用户按「立即求助」。如果产品要求超时自动报警，这是待补的产品逻辑，不要说成已实现。
 
 弹窗打开期间 `nav.setLocked(true)`，短按切页无效；`KeyLong` 仍会开关背光；`KeyVeryLong` 不会回表盘（`NavModel::home()` 在锁定状态下也是空操作）。
@@ -353,8 +355,9 @@ m_backlight.setPower = [](bool on) { board_backlight_power(on); };  // 可选
 | `KeyLong` | 按键任务（B）：长按达到阈值 | 背光 0 ↔ 恢复（恢复值取 `Model.brightness`，为 0 则 80） | 弹窗期间仍生效；阈值由 B 定，建议 800 ms |
 | `KeyVeryLong` | 按键任务（B）：超长按 | `nav.home()` 回表盘 | `fallSos` 也发这个类型，但 `alert=Fall`；A 订阅时按 `alert` 字段区分 |
 | `Alert` | `SedentaryService` 坐满阈值：`publish({Alert, sittingMin, Sedentary})`；跌倒检测（未实现）应发 `{Alert, 0, Fall}` | `openAlert`：锁导航、显示弹窗、启动 60/15 s 倒计时 | 已开弹窗时忽略新 `Alert`；`value` 进入 `showAlert` 第二参 |
+| `AlertCleared` | `SedentaryService` 离开 `Alerting`：30 步、起身、稍后、摘戴、免打扰等，`alert=Sedentary` | 与当前弹窗类型匹配才 `dismissAlert()` | 不匹配的 Clear 不会误关跌倒等其他弹窗 |
 | `UserStandUp` | `UiBridge` 在「我起来了/已起身」时，调用服务后发出 | `dismissAlert()` | 通常弹窗已经由按钮关闭，这里是兜底 |
-| `Snooze` | `UiBridge` 在「稍后 10 分钟」时发出 | `dismissAlert()` | 同上 |
+| `Snooze` | `UiBridge` 在「稍后 10 分钟」被服务接受时发出 | `dismissAlert()` | 次数用完不发该事件，弹窗与震动保留 |
 | `AlertTimeout` | 设计上由业务层超时后发出；**当前仓库没有发布者** | `dismissAlert()` | 不要误以为它会自动触发；久坐超时是 `UiService` 自己调 `snooze` |
 | `WearChanged` | 佩戴检测（B） | **忽略**（`default` 分支） | 佩戴状态经 `SedentaryService` 的 `SitState` 反映到 `Model.worn`，不直接改界面 |
 
@@ -399,7 +402,7 @@ m_backlight.setPower = [](bool on) { board_backlight_power(on); };  // 可选
 | `components/hb_app/include/app/app_controller.h`、`src/app_controller.cpp` | 加 UI 成员、建桥、转发事件、驱动 tick | **A**（E 只给 diff） |
 | 显示/触摸初始化、背光封装 | `esp_lcd` panel、GT9147、PWM | **C** |
 | 传感器数据、按键事件 | 心率/血氧/体温、`KeyShort/KeyLong/KeyVeryLong` | **B** |
-| 久坐阈值与 `SitState` | `SedentaryService` 与 `Alert` 发布 | **D** |
+| 久坐阈值与 `SitState` | `SedentaryService` 与 `Alert` / `AlertCleared` 发布 | **D** |
 | 设置持久化、电量、整机测试 | NVS、ADC、验收记录 | **F** |
 
 ## 12. 配色与动效（新增）

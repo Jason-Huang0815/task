@@ -21,6 +21,8 @@
 #include "freertos/task.h"
 #include "hal/i2c_bus.h"
 
+extern "C" bool hb_bsp_motor_is_active(void);
+
 namespace {
 
 const char* kTag = "imu";
@@ -58,7 +60,9 @@ void sampleTask(void*) {
     ESP_LOGI(kTag, "t_ms,ax,ay,az,gx,gy,gz");
 
     /* 板载计步器：参数即 5×100 步标定的那套（见 StepParams 默认值） */
-    hb::StepDetector steps;
+    hb::StepParams stepParams;
+    stepParams.muteSec = 0.30f;  // 震动期间及停振后 300 ms，不让马达把自己震成一步
+    hb::StepDetector steps(stepParams);
 
     const int64_t t0 = esp_timer_get_time();
     TickType_t lastWake = xTaskGetTickCount();
@@ -73,6 +77,9 @@ void sampleTask(void*) {
                      f.gx, f.gy, f.gz);
 
             const float tSec = static_cast<float>(nowUs - t0) * 1e-6f;
+            if (hb_bsp_motor_is_active()) {
+                steps.muteFrom(tSec);
+            }
             if (steps.update(tSec, f.ax, f.ay, f.az)) {
                 const int count = steps.steps();
                 g_step_count.store(static_cast<uint32_t>(count), std::memory_order_relaxed);

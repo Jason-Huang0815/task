@@ -4,6 +4,7 @@
 // 交互窗口（sim_app.cpp）与场景测试（sim_scenarios.cpp）共用这一套。
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "common/settings.h"
 #include "lvgl.h"
 #include "service/event_bus.h"
+#include "service/haptic_service.h"
 #include "service/sedentary_service.h"
 #include "service/step_service.h"
 #include "ui/model.h"
@@ -46,6 +48,27 @@ struct BacklightSpy {
         lastPower = true;
         pctCalls = 0;
         powerCalls = 0;
+    }
+};
+
+/// 马达探针：替代 PWM 硬件，记录策略层发出的脉冲与停振。
+struct HapticSpy final : hb::HapticOutput {
+    struct Pulse {
+        uint8_t percent;
+        uint32_t durationMs;
+    };
+
+    std::vector<Pulse> pulses;
+    int stopCalls = 0;
+
+    void pulse(uint8_t percent, uint32_t durationMs) override {
+        pulses.push_back({percent, durationMs});
+    }
+    void stop() override { ++stopCalls; }
+
+    void clear() {
+        pulses.clear();
+        stopCalls = 0;
     }
 };
 
@@ -100,6 +123,8 @@ public:
 
     /// 找到“里面含有这段文字”的可点对象并发送 LV_EVENT_CLICKED。
     bool click(const char* text);
+    /// 设置页指定行里的 “+” / “-” 按钮，走真实 CLICKED 事件与回调。
+    bool clickSettingStep(const char* rowName, const char* button);
 
     /// 把当前帧渲染出来存成 PNG；成功返回 true。
     bool capture(const std::string& name);
@@ -112,6 +137,8 @@ public:
     hb::SedentaryService& sedentary() { return m_sedentary; }
     hb::Settings& settings() { return m_settings; }
     BacklightSpy& backlight() { return m_backlight; }
+    HapticSpy& hapticOutput() { return m_hapticSpy; }
+    hb::HapticService& hapticService() { return m_haptics; }
     uint32_t nowMs() const { return m_clock.nowMs(); }
     lv_display_t* display() const { return m_display; }
     /// 离屏帧缓冲（ARGB8888，800×480×4 字节），供窗口直接贴图用。
@@ -124,8 +151,11 @@ private:
     BacklightSpy m_backlight;
     hb::Settings m_settings;
     hb::EventBus m_bus;
+    std::recursive_mutex m_stateMutex;
     hb::StepService m_steps;
     hb::SedentaryService m_sedentary;
+    HapticSpy m_hapticSpy;
+    hb::HapticService m_haptics;
     ::app::UiBridge m_bridge;
 
     lv_display_t* m_display = nullptr;

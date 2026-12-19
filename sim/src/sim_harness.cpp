@@ -69,6 +69,25 @@ lv_obj_t* findClickable(lv_obj_t* obj, const char* needle) {
     return subtreeHasText(obj, needle) ? obj : nullptr;
 }
 
+lv_obj_t* findLabelExact(lv_obj_t* obj, const char* text) {
+    if (obj == nullptr) {
+        return nullptr;
+    }
+    if (lv_obj_check_type(obj, &lv_label_class)) {
+        const char* label = lv_label_get_text(obj);
+        if (label != nullptr && std::strcmp(label, text) == 0) {
+            return obj;
+        }
+    }
+    const uint32_t count = lv_obj_get_child_count(obj);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (lv_obj_t* found = findLabelExact(lv_obj_get_child(obj, i), text)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 std::string outputDir() {
@@ -101,8 +120,11 @@ void Checks::dump(const char* title) const {
 Fixture::Fixture() : Fixture(nullptr) {}
 
 Fixture::Fixture(lv_display_t* external)
-    : m_settings(), m_bus(), m_steps(m_bus, m_settings), m_sedentary(m_bus, m_settings),
-      m_bridge(m_bus, m_steps, m_sedentary, m_settings) {
+    : m_settings(), m_bus(), m_stateMutex(), m_steps(m_bus, m_settings),
+      m_sedentary(m_bus, m_settings),
+      m_hapticSpy(), m_haptics(m_settings, &m_hapticSpy),
+      m_bridge(m_bus, m_steps, m_sedentary, m_settings, &m_haptics, &m_stateMutex,
+               [this]() { return static_cast<int64_t>(m_clock.nowMs()) * 1000; }) {
     if (external != nullptr) {
         // 窗口模式：display 由 lv_windows_create_display 创建，刷新交给 lv_timer_handler
         m_display = external;
@@ -146,7 +168,7 @@ Fixture::Fixture(lv_display_t* external)
         hb::EventType::KeyShort,     hb::EventType::KeyLong,   hb::EventType::KeyVeryLong,
         hb::EventType::Alert,        hb::EventType::UserStandUp, hb::EventType::Snooze,
         hb::EventType::AlertTimeout, hb::EventType::WearChanged, hb::EventType::Step,
-        hb::EventType::MinuteTick,
+        hb::EventType::MinuteTick, hb::EventType::AlertCleared,
     };
     for (const hb::EventType type : forwarded) {
         m_subIds.push_back(m_bus.subscribe(type, [this](const hb::Event& event) {
@@ -166,7 +188,10 @@ Fixture::~Fixture() {
 }
 
 void Fixture::pump() {
-    m_bridge.tick(m_clock.nowMs());
+    const uint32_t nowMs = m_clock.nowMs();
+    m_haptics.syncAlerting(m_sedentary.isAlerting(), nowMs);
+    m_haptics.poll(nowMs);
+    m_bridge.tick(nowMs);
     if (m_hasOverride) {
         // UiBridge::tick 内部会用自己的 buildModel() 覆盖模型，所以注入要放在它之后，
         // 再驱动一次 UiService::tick（时间 +1 s 保证跨过刷新阈值），页面才会重画。
@@ -222,6 +247,20 @@ bool Fixture::click(const char* text) {
     if (target == nullptr) {
         target = findClickable(m_bridge.ui().dialogLayer(), text);
     }
+    if (target == nullptr) {
+        return false;
+    }
+    lv_obj_send_event(target, LV_EVENT_CLICKED, nullptr);
+    step();
+    return true;
+}
+
+bool Fixture::clickSettingStep(const char* rowName, const char* button) {
+    lv_obj_t* label = findLabelExact(lv_screen_active(), rowName);
+    if (label == nullptr) {
+        return false;
+    }
+    lv_obj_t* target = findClickable(lv_obj_get_parent(label), button);
     if (target == nullptr) {
         return false;
     }

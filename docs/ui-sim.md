@@ -113,7 +113,7 @@ sim/build/bin/Release/ui_sim.exe
 
 ---
 
-## 4. 自动测试的 11 个场景
+## 4. 自动测试的 13 个场景
 
 | 场景 | 断言要点 | 截图 |
 | --- | --- | --- |
@@ -122,7 +122,9 @@ sim/build/bin/Release/ui_sim.exe
 | `keys` | `KeyLong` 关背光再开；`KeyVeryLong` 回表盘 | — |
 | `sedentaryAlert` | 久坐到阈值后弹窗出现、导航锁死、期间不切页 | `s2_sedentary_alert.png` |
 | `standUp` | 点“已起身”后弹窗关闭、导航解锁 | — |
-| `snooze` | 点“稍后 10 分钟”后弹窗关闭、计时重来 | — |
+| `snooze` | 接受稍后则关闭并计时重来；三次用完后保留弹窗和震动，起身才收尾 | — |
+| `stepsClearAlert` | 提醒中累计 30 步：服务离开 Alerting、弹窗立即关闭、导航解锁并停振 | — |
+| `settingHaptic` | 设置页每次有效改档只反馈一次、档位对应 35/70/100%、0 档与 0 档下限停振 | — |
 | `fallTimeout` | 跌倒弹窗有“我没事/立即求助”，15 s 后自动关闭并解锁 | `s3_fall_alert.png` |
 | `modelRender` | 注入步数 1234 后表盘出现 `1234`；心率页显示“未启用” | `s4_watch_steps.png`、`s5_heart_disabled.png` |
 | `eventStorm` | 连发 40 条事件，`droppedEvents()` 增长但页面状态仍合法 | — |
@@ -272,4 +274,3 @@ powershell -File tools/gen_font_subset.ps1 -CnFont "C:\Windows\Fonts\simhei.ttf"
 
 **截图里的中文必须是真字**：字库用 `tools/gen_font_subset.ps1` 从源码里自动扫字符
 （`tools/font_symbols.txt` 现约 800 字），换过文案后重跑脚本、重新 configure 即可。
-

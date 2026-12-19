@@ -1,7 +1,7 @@
 # 引脚与接线
 
-> 以实物为准。文档正文按 **SPI 屏 + FT6236** 写；随附的 4.3 寸套装是 **RGB 屏 + GT9xxx**。
-> 接线前先确认你手里是哪一套，两套的引脚表不同。
+> **当前根目录固件实际装的是 RGB 屏 + GT9xxx，不是下面方案 A 的 SPI 屏。** 方案 A 表保留作课程参考，不能照着接当前实物。
+> RGB 屏实际引脚以 `components/hb_bsp/RGBLCD/rgblcd.h` 为准：例如 GPIO4 已是 `LCD_DE`、GPIO5 已是 `LCD_PCLK`，所以方案 A 里的“按键 GPIO4 / 马达 GPIO5”都被屏占用。当前马达用 GPIO19，接线与配置见第 5 节。
 
 ---
 
@@ -12,8 +12,8 @@
 | 主控 | ESP32-S3-WROOM-1 N16R8 | 16 MB Flash，8 MB Octal PSRAM |
 | I2C0 | SDA=GPIO8，SCL=GPIO9 | 400 kHz，4.7 kΩ 上拉 |
 | SPI2 | SCK=12，MOSI=11，CS=10，DC=14，RST=15，BL=16 | 仅 SPI 屏方案 |
-| 按键 | GPIO4 | 内部/外部 10 kΩ 上拉，低有效 |
-| 马达 | GPIO5 | 4 kHz PWM，经 2N7002 低边驱动 |
+| 按键（仅方案 A） | GPIO4 | 当前 RGB 屏把 GPIO4 用作 LCD_DE，不能用 |
+| 马达（当前根固件） | GPIO19 | LEDC 10 kHz / 10 bit，经低边开关驱动；USB Serial/JTAG 必须关闭 |
 | 触摸 | INT=17，RST=18 | FT6236（0x38）或 GT9xxx |
 | USB | GPIO19/20 | 原生 USB Serial/JTAG |
 
@@ -32,7 +32,7 @@
 
 | 信号 | 引脚 | 连接对象 | 备注 |
 | --- | --- | --- | --- |
-| SDA | GPIO8 | MPU6050 / MAX30102 / TMP117 / FT6236 | 共用 I2C0 |
+| SDA | GPIO8 | MPU6050 / MAX30102 / TMP117 / FT6236 | 共用 I2C0（仅方案 A） |
 | SCL | GPIO9 | 同上 | 400 kHz |
 | SCK | GPIO12 | 屏 SCK | 串联 22 Ω 抑制过冲 |
 | MOSI | GPIO11 | 屏 SDA | 单向，无需 MISO |
@@ -49,7 +49,7 @@ I2C 地址：MPU6050 `0x68`（AD0 接地）、MAX30102 `0x57`、TMP117 `0x48`（
 
 ## 3. 方案 B：RGB 屏 + GT9xxx（随附套装）
 
-- 显示：`esp_lcd_panel_rgb`，需要 HSYNC/VSYNC/DE/PCLK + 16 位数据线，具体引脚以 `DNESP32S3` 原理图与 `23_rgb` 例程为准。
+- 显示：`esp_lcd_panel_rgb`，需要 HSYNC/VSYNC/DE/PCLK + 16 位数据线。根固件实际使用 `components/hb_bsp/RGBLCD/rgblcd.h` 的引脚（例如 PCLK=GPIO5、DE=GPIO4），不要套用方案 A。
 - 触摸：GT9147/GT911/GT1151，地址 `0x14` 或 `0x5D`（由复位时序决定）。
 - IO 扩展：XL9555（I2C）负责背光、复位等控制。
 - 参考代码：`esp32/1，标准例程-IDF(v5.3.x)/23_rgb`、`esp32/4，扩展例程-IDF版/4，LVGL例程/01_lvgl_transplant`。
@@ -74,16 +74,27 @@ I2C 地址：MPU6050 `0x68`（AD0 接地）、MAX30102 `0x57`、TMP117 `0x48`（
 
 ## 5. 马达驱动
 
+**当前根固件：GPIO19，LEDC 低速模式定时器 0 / 通道 0，10 kHz / 10 bit。** 驱动在 `components/hb_bsp/VIB/`，总项目不再引用 EGG 文件夹。
+
 ```text
-GPIO5 ──1 kΩ──┐
-              │ 2N7002 (N-MOS)
-3.3 V ── 马达 ── 漏极
-              │
-GND ────────── 源极
-栅极对地 10 kΩ 下拉；马达两端反并联 1N4148（阴极接 3.3 V）
+GPIO19 ──1 kΩ──┐
+               │ 基极/栅极（S8050 NPN 或 N-MOS 低边开关）
+3.3 V ── 马达 ── 集电极/漏极
+               │
+GND ─────────── 发射极/源极
+基极/栅极对地 10 kΩ 下拉；马达两端反并联 1N4148（阴极接 3.3 V）
 ```
 
-PWM 4 kHz。马达远离 IMU，中间加泡棉；软件在震动期间及之后 300 ms 屏蔽计步。
+GPIO19 同时是 USB D−。根工程的 `sdkconfig` 与 `sdkconfig.defaults` 已设置 `ESP_CONSOLE_SECONDARY_NONE=y` 并关闭 `USJ_ENABLE_USB_SERIAL_JTAG`，日志仍走 UART0。若改回任何 USB Serial/JTAG 控制台或模块，驱动会编译报错，必须先改马达引脚。
+
+行为约定：
+
+- 档位 `0/1/2/3` 映射到占空比 `0/35/70/100%`；上电全速自检 **300 ms**。
+- 设置页按 `+`/`-` 实际改档后，按新强度振 **150 ms** 自动停；`0` 档立即停，界面定时刷新不会误触发。
+- 进入久坐 `Alerting`：每个循环两次 **250 ms** 脉冲，中间停 **150 ms**，然后停 **1800 ms** 再循环，强度跟随设置档位。
+- 起身、稍后、自动超时、计入 30 步活动、摘下或免打扰等任一方式离开 `Alerting` 后立即停振并取消当前节奏，`AlertCleared` 同时关闭久坐弹窗；`0` 档只保留弹窗不震动。
+
+马达远离 IMU，中间加泡棉。板载 `StepDetector` 打开屏蔽时长 0.30 s；每帧检测到马达正在输出就续期，覆盖震动期间及停振后约 300 ms，避免马达把自己震成一步。
 
 ---
 

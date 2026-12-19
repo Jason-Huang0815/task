@@ -95,9 +95,16 @@ void UiService::tick(uint32_t nowMs) {
         const int32_t remainMs = static_cast<int32_t>(m_alertDeadlineMs - nowMs);
         if (remainMs <= 0) {
             if (m_alertKind == hb::AlertKind::Sedentary && m_callbacks.snooze) {
-                m_callbacks.snooze();
+                if (m_callbacks.snooze()) {
+                    dismissAlert();
+                } else {
+                    // 稍后次数用完：保留弹窗和震动，不能让用户只听到震动却看不到提示。
+                    m_alertDeadlineMs = nowMs + static_cast<uint32_t>(kSnoozeSec) * 1000u;
+                    m_lastCountdown = -1;
+                }
+            } else {
+                dismissAlert();
             }
-            dismissAlert();
         } else {
             const int seconds = (remainMs + 999) / 1000;
             if (seconds != m_lastCountdown) {
@@ -178,6 +185,11 @@ void UiService::handleEvent(const hb::Event& event, uint32_t nowMs) {
         case hb::EventType::Alert:
             if (event.alert != hb::AlertKind::None) {
                 openAlert(event.alert, event.value, nowMs);
+            }
+            break;
+        case hb::EventType::AlertCleared:
+            if (event.alert == hb::AlertKind::None || event.alert == m_alertKind) {
+                dismissAlert();
             }
             break;
         case hb::EventType::UserStandUp:

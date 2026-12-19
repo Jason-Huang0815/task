@@ -113,13 +113,14 @@ void SedentaryService::onUserStandUp(int64_t nowUs) {
     transition(SitState::Active, "user stand up");
 }
 
-void SedentaryService::onSnooze(int64_t nowUs) {
+bool SedentaryService::onSnooze(int64_t nowUs) {
     if (m_state != SitState::Alerting || m_snoozeCount >= m_cfg.maxSnooze) {
-        return;
+        return false;
     }
     ++m_snoozeCount;
     m_snoozeUntilUs = nowUs + static_cast<int64_t>(m_cfg.snoozeMin) * kMinuteUs;
     transition(SitState::Snoozed, "snooze");
+    return true;
 }
 
 void SedentaryService::onAlertTimeout(int64_t nowUs) {
@@ -131,9 +132,12 @@ void SedentaryService::transition(SitState next, const char* reason) {
     if (m_state == next) {
         return;
     }
+    const SitState previous = m_state;
     m_state = next;
     if (next == SitState::Alerting) {
         m_bus.publish({EventType::Alert, m_sittingMin, AlertKind::Sedentary});
+    } else if (previous == SitState::Alerting) {
+        m_bus.publish({EventType::AlertCleared, m_sittingMin, AlertKind::Sedentary});
     }
 }
 

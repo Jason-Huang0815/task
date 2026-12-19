@@ -58,6 +58,12 @@ TEST_CASE(sedentary_30_steps_resets_episode) {
     EventBus bus;
     Settings settings;
     SedentaryService service(bus, settings);
+    int cleared = 0;
+    bus.subscribe(EventType::AlertCleared, [&](const Event& event) {
+        if (event.alert == AlertKind::Sedentary) {
+            ++cleared;
+        }
+    });
 
     service.setWorn(true);
     int64_t now = 0;
@@ -67,6 +73,7 @@ TEST_CASE(sedentary_30_steps_resets_episode) {
     service.onStep(30, now);
     CHECK(service.state() == SitState::Active);
     CHECK_EQ(service.sittingMinutes(), 0);
+    CHECK_EQ(cleared, 1);
 }
 
 TEST_CASE(sedentary_snooze_is_capped) {
@@ -88,7 +95,7 @@ TEST_CASE(sedentary_snooze_is_capped) {
     const int count = service.snoozeCount();
     CHECK_EQ(count, settings.maxSnooze);
 
-    service.onSnooze(now);
+    CHECK(!service.onSnooze(now));
     CHECK(service.state() == SitState::Alerting);
     CHECK_EQ(service.snoozeCount(), count);
 }

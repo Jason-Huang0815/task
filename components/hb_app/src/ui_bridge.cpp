@@ -1,6 +1,7 @@
 #include "app/ui_bridge.h"
 
 #include <ctime>
+#include <utility>
 
 #include "ui/theme.h"
 
@@ -31,7 +32,7 @@ int clampInt(int value, int low, int high) {
     return value;
 }
 
-int64_t nowUs() {
+int64_t systemNowUs() {
 #if defined(ESP_PLATFORM)
     return esp_timer_get_time();
 #else
@@ -60,8 +61,26 @@ ui::SitPhase sitPhaseOf(hb::SitState state) {
 }  // namespace
 
 UiBridge::UiBridge(hb::EventBus& bus, hb::StepService& steps, hb::SedentaryService& sedentary,
-                   hb::Settings& settings)
-    : m_bus(bus), m_steps(steps), m_sedentary(sedentary), m_settings(settings) {}
+                   hb::Settings& settings, hb::HapticService* haptics,
+                   std::recursive_mutex* stateMutex, std::function<int64_t()> nowUs)
+    : m_bus(bus),
+      m_steps(steps),
+      m_sedentary(sedentary),
+      m_settings(settings),
+      m_haptics(haptics),
+      m_stateMutex(stateMutex),
+      m_nowUs(std::move(nowUs)) {}
+
+std::unique_lock<std::recursive_mutex> UiBridge::lockState() const {
+    if (m_stateMutex == nullptr) {
+        return {};
+    }
+    return std::unique_lock<std::recursive_mutex>(*m_stateMutex);
+}
+
+int64_t UiBridge::nowUs() const {
+    return m_nowUs ? m_nowUs() : systemNowUs();
+}
 
 bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
                      const ui::BacklightPort& backlight) {
@@ -71,7 +90,10 @@ bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
     ui::UiConfig config;
     config.port = &m_port;
     config.backlight = &m_backlight;
-    config.brightnessDefaultPct = clampInt(m_settings.brightness, 1, 100);
+    {
+        auto guard = lockState();
+        config.brightnessDefaultPct = clampInt(m_settings.brightness, 1, 100);
+    }
 
     if (!m_ui.begin(statusHost, config)) {
         return false;
@@ -97,33 +119,47 @@ bool UiBridge::begin(lv_obj_t* statusHost, const ui::Port& port,
 }
 
 void UiBridge::tick(uint32_t nowMs) {
-    tick(nowMs, m_steps.steps());
+    uint32_t steps = 0;
+    {
+        auto guard = lockState();
+        steps = m_steps.steps();
+    }
+    tick(nowMs, steps);
 }
 
 void UiBridge::tick(uint32_t nowMs, uint32_t steps) {
-    uint32_t deltaMs = nowMs - m_lastTickMs;
-    m_lastTickMs = nowMs;
-    if (deltaMs > kMaxTickGapMs) {
-        deltaMs = 0;
-    }
-    if (m_steps.cadence() >= kActiveCadence) {
-        m_activeMs += deltaMs;
-        while (m_activeMs >= 60000u) {
-            m_activeMs -= 60000u;
-            if (m_activeMin < 0xFFFFu) {
-                ++m_activeMin;
+    ui::Model model;
+    {
+        auto guard = lockState();
+        uint32_t deltaMs = nowMs - m_lastTickMs;
+        m_lastTickMs = nowMs;
+        if (deltaMs > kMaxTickGapMs) {
+            deltaMs = 0;
+        }
+        if (m_steps.cadence() >= kActiveCadence) {
+            m_activeMs += deltaMs;
+            while (m_activeMs >= 60000u) {
+                m_activeMs -= 60000u;
+                if (m_activeMin < 0xFFFFu) {
+                    ++m_activeMin;
+                }
             }
         }
+        model = buildModel(steps);
     }
-    m_ui.setModel(buildModel(steps));
+    m_ui.setModel(model);
     m_ui.tick(nowMs);
 }
 
 void UiBridge::onEvent(const hb::Event& event) { m_ui.postEvent(event); }
 
-void UiBridge::setSyncState(uint8_t state) { m_syncState = state; }
+void UiBridge::setSyncState(uint8_t state) {
+    auto guard = lockState();
+    m_syncState = state;
+}
 
 ui::Model UiBridge::buildModel(uint32_t steps) const {
+    auto guard = lockState();
     ui::Model model;
     model.epochSec = static_cast<uint32_t>(std::time(nullptr));
 
@@ -178,29 +214,57 @@ ui::UiCallbacks UiBridge::makeCallbacks() {
 
     callbacks.standUp = [this]() {
         // 先更新服务再发事件：服务在非提醒态直接返回，重复调用是幂等的。
-        m_sedentary.onUserStandUp(nowUs());
+        {
+            auto guard = lockState();
+            m_sedentary.onUserStandUp(nowUs());
+        }
         publish(hb::EventType::UserStandUp, 0);
         m_ui.dismissAlert();
     };
-    callbacks.snooze = [this]() {
-        m_sedentary.onSnooze(nowUs());
-        publish(hb::EventType::Snooze, 0);
+    callbacks.snooze = [this]() -> bool {
+        bool accepted = false;
+        {
+            auto guard = lockState();
+            accepted = m_sedentary.onSnooze(nowUs());
+            // 仍处于 Alerting 且被拒才是次数用完；若已因步数等离开提醒，界面应关闭。
+            if (!accepted && m_sedentary.isAlerting()) {
+                return false;
+            }
+        }
+        if (accepted) {
+            publish(hb::EventType::Snooze, 0);
+        }
         m_ui.dismissAlert();
+        return true;
     };
     callbacks.syncNow = [this]() {
         // 本层不持有待同步记录：没有积压时同步是幂等的，直接就是"已同步"。
+        auto guard = lockState();
         m_syncState = 2;
     };
     callbacks.setBrightness = [this](int value) {
+        auto guard = lockState();
         m_settings.brightness = clampInt(value, 1, 100);
     };
     callbacks.setThreshold = [this](int value) {
+        auto guard = lockState();
         m_settings.thresholdMin = clampInt(value, 10, 120);
     };
     callbacks.setVibration = [this](int value) {
-        m_settings.vibrationLevel = clampInt(value, 0, 3);
+        auto guard = lockState();
+        const int level = clampInt(value, 0, hb::HapticService::kMaxLevel);
+        if (level == m_settings.vibrationLevel) {
+            return;
+        }
+        m_settings.vibrationLevel = level;
+        if (m_haptics != nullptr) {
+            m_haptics->preview();
+        }
     };
-    callbacks.setWristRaise = [this](bool on) { m_settings.wristRaise = on; };
+    callbacks.setWristRaise = [this](bool on) {
+        auto guard = lockState();
+        m_settings.wristRaise = on;
+    };
     callbacks.showAlert = [this](hb::AlertKind kind, int value) { m_overlay.show(kind, value); };
     callbacks.updateAlertCountdown = [this](int seconds) { m_overlay.updateCountdown(seconds); };
     callbacks.hideAlert = [this]() { m_overlay.hide(); };

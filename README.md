@@ -56,6 +56,8 @@
 
 老师提供的 [LVGL 8.4 课程框架](firmware/health-band/README.md) 可以单独构建，用演示数据运行六页界面，也供联调固件排查刷屏和触摸问题时参考。
 
+`EGG/` 只是外来参考工程，不是根固件的构建依赖。总项目已经自带马达驱动 `hb_bsp/VIB` 和久坐震动策略 `hb_service/HapticService`，删掉 EGG 后可独立构建。当前马达用 GPIO19，USB Serial/JTAG 已关闭，详见 [`docs/pinout.md`](docs/pinout.md) 第 5 节。
+
 这是一个**可编译、可测试的骨架**，不是完成品。目录、接口、分层约束已经定好，算法与驱动按阶段填充。
 
 | 模块 | 状态 | 说明 |
@@ -63,6 +65,7 @@
 | 主机侧构建（CMake + CTest） | ✅ 可用 | 不需要开发板，秒级回归 |
 | `hb_common` 数据类型 / 事件 / 设置 / 接口 | ✅ 已实现 | 无任何 IDF、LVGL 依赖 |
 | `EventBus` / `StepService` / `SedentaryService` | ✅ 已实现 | 带单元测试，可直接调参 |
+| 马达自检、调档反馈、久坐震动 | ✅ 已接入 | LEDC PWM 非阻塞脉冲；久坐双脉冲循环，退出提醒立即停振并由 `AlertCleared` 关闭弹窗 |
 | `I2CBus` / MPU6050 / MAX30102 / TMP117 | ✅ 骨架代码 | 寄存器值需按实物手册复核 |
 | 显示 / 触摸 / LVGL 六页面 | 已接入 RGB 屏和触摸 | 联调固件见 `main/ui_port.cpp`，课程框架见 `firmware/health-band/` |
 | `SensorHub` / `RecordStore` / 同步 / 看门狗 | ⏳ TODO(P2/P5) | 见 `docs/architecture.md` 路线图 |
@@ -98,7 +101,7 @@
 | 触摸 | FT6236（文档）/ GT9xxx（实物屏） | I2C `0x38` / `0x14`、`0x5D` | INT=17，RST=18 |
 | 显示 | 4.3" 800×480 | 文档按 SPI；实物套装为 RGB | SCK=12，MOSI=11，CS=10，DC=14，RST=15，BL=16 |
 | 按键 | 6×6 轻触 | GPIO 输入 | GPIO4，10 kΩ 上拉，100 nF |
-| 马达 | 0830 + 2N7002 + 1N4148 | GPIO PWM | GPIO5，4 kHz |
+| 马达 | 低边三极管/MOS + 续流二极管 | LEDC PWM，10 kHz / 10 bit | GPIO19；会占用 USB D−，当前已关闭 USB Serial/JTAG |
 | 供电 | USB-C 5 V → 3.3 V/2 A | 不配电池 | 电量固定 100% |
 
 > ⚠️ **屏幕接口先定稿再接线**：文档正文按 SPI 屏写，随附资料 `4.3寸屏-RGB4342-RGB4384` 与 LVGL 例程是 RGB 屏 + GT9xxx。两套的引脚、驱动、刷新带宽完全不同。详见 [`docs/pinout.md`](docs/pinout.md)。
@@ -608,6 +611,7 @@ ctest --preset host-debug --output-on-failure
 - [x] `hb_common` 值类型与事件
 - [x] `I2CBus` 单例、MPU6050/MAX30102/TMP117 骨架
 - [x] `EventBus`、`StepService`、`SedentaryService` + 单元测试
+- [x] 马达驱动内置、设置页反馈、开机自检、久坐提醒震动 + 主机/仿真测试
 - [ ] P1：显示/触摸后端（SPI 与 RGB 二选一或并存）
 - [ ] P2：`SensorHub` 任务与队列、自检页
 - [ ] P3：CSV 回放调参、`tools/replay.py` 接串口
