@@ -1,0 +1,12 @@
+menu "Health Band"
+
+    config HB_IMU_TRACE_SAMPLES
+        bool "Print every IMU sample over UART (debug only)"
+        default n
+        help
+            Print the 50 Hz MPU6050 raw sample CSV line from the IMU task.
+            Disabled by default: serial formatting at 50 lines per second
+            steals CPU time from the LVGL task on the UI core. Enable only
+            while collecting raw data for offline step-algorithm analysis.
+
+endmenu

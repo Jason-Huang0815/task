@@ -16,6 +16,7 @@
  *   6. 常驻任务里调 UiBridge::tick() 刷新模型
  */
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -114,22 +115,56 @@ bool IRAM_ATTR on_bounce_frame_done(esp_lcd_panel_handle_t,
     return wake == pdTRUE;
 }
 
-uint32_t g_flush_count = 0;  /* 临时统计：每秒刷了多少次 */
+/* ==== 只读性能探针（P0）====
+ * 只在原有 flush 回调与主循环里记时间戳，不改握手顺序、缓冲区或面板参数。
+ * flush 回调由 LVGL 任务唯一写入；主循环只做原子读取。累计量用 uint32 回绕差值，
+ * 2 秒窗口内远小于 2^32 us；各"最大"值是启动以来累计最大值，均值按本窗口计算。 */
+std::atomic<uint32_t> g_flush_count{0};
+std::atomic<uint32_t> g_flush_timeout_count{0};
+std::atomic<uint32_t> g_flush_wait_sum_us{0};
+std::atomic<uint32_t> g_flush_wait_max_us{0};
+std::atomic<uint32_t> g_frame_interval_sum_us{0};
+std::atomic<uint32_t> g_frame_interval_max_us{0};
+std::atomic<uint32_t> g_frame_interval_count{0};
 
 void lvgl_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
     auto* panel = static_cast<esp_lcd_panel_handle_t>(lv_display_get_user_data(disp));
+    const int64_t flush_enter_us = esp_timer_get_time();
+    static int64_t last_flush_enter_us = 0;
+    if (last_flush_enter_us != 0) {
+        const uint32_t interval_us = static_cast<uint32_t>(flush_enter_us - last_flush_enter_us);
+        g_frame_interval_sum_us.fetch_add(interval_us, std::memory_order_relaxed);
+        const uint32_t prev_max = g_frame_interval_max_us.load(std::memory_order_relaxed);
+        if (interval_us > prev_max) {
+            g_frame_interval_max_us.store(interval_us, std::memory_order_relaxed);
+        }
+        g_frame_interval_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    last_flush_enter_us = flush_enter_us;
 
     /* 提交本次画好的那一块（FULL 模式下 area 就是整屏） */
     ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1,
                                              area->y2 + 1, px_map));
 
     /* 提交后清掉旧通知；等下一次通知到来，说明驱动已读完旧帧并选中本次提交的帧 */
+    const int64_t wait_start_us = esp_timer_get_time();
     xSemaphoreTake(g_frame_done, 0);
+    uint32_t timeouts = 0;
     while (xSemaphoreTake(g_frame_done, kFrameTimeout) != pdTRUE) {
+        ++timeouts;
         ESP_LOGW(kTag, "等待 RGB 帧切换超时，请求在下一个 VSYNC 恢复传输");
         ESP_ERROR_CHECK(esp_lcd_rgb_panel_restart(panel));
     }
-    ++g_flush_count;
+    const uint32_t waited_us = static_cast<uint32_t>(esp_timer_get_time() - wait_start_us);
+    if (timeouts != 0) {
+        g_flush_timeout_count.fetch_add(timeouts, std::memory_order_relaxed);
+    }
+    g_flush_wait_sum_us.fetch_add(waited_us, std::memory_order_relaxed);
+    const uint32_t prev_wait_max = g_flush_wait_max_us.load(std::memory_order_relaxed);
+    if (waited_us > prev_wait_max) {
+        g_flush_wait_max_us.store(waited_us, std::memory_order_relaxed);
+    }
+    g_flush_count.fetch_add(1, std::memory_order_relaxed);
     lv_display_flush_ready(disp);
 }
 
@@ -173,9 +208,15 @@ bool bringup_display() {
 
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     port_cfg.task_stack = 8192;
+    /* 保持 esp_lvgl_port 默认 4 会让耗时渲染被同核其他任务挤占；小幅提到 5，
+       仍远低于刷新时序敏感的 Wi-Fi/定时器服务任务，不做跨核迁移。 */
+    port_cfg.task_priority = 5;
     /* 与面板中断同核：否则可能另一核先把旧通知清掉，才轮到这条通知送达，
        握手就永远等不到，表现为周期性"帧切换超时"和画面抽动。 */
     port_cfg.task_affinity = xPortGetCoreID();
+    ESP_LOGI(kTag, "LVGL 任务配置: core %d / 优先级 %d / 栈 %u",
+             (int)port_cfg.task_affinity, port_cfg.task_priority,
+             (unsigned)port_cfg.task_stack);
     const esp_err_t port_err = lvgl_port_init(&port_cfg);
     if (port_err != ESP_OK) {
         ESP_LOGE(kTag, "lvgl_port_init 失败: %s", esp_err_to_name(port_err));
@@ -271,19 +312,59 @@ extern "C" void hb_ui_start(void) {
     /* 刷新任务：UiBridge::tick 内部已按 port 加锁，这里不能再套锁 */
     uint32_t last_report = 0;
     uint32_t last_count = 0;
+    uint32_t last_interval_count = 0;
+    uint32_t last_interval_sum = 0;
+    uint32_t last_wait_sum = 0;
+    int64_t last_loop_us = esp_timer_get_time();
+    uint32_t loop_count = 0;
+    uint32_t loop_sum_us = 0;
+    uint32_t loop_max_us = 0;
     while (true) {
-        const uint32_t now_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+        const int64_t loop_now_us = esp_timer_get_time();
+        const uint32_t loop_delta_us = static_cast<uint32_t>(loop_now_us - last_loop_us);
+        last_loop_us = loop_now_us;
+        loop_sum_us += loop_delta_us;
+        ++loop_count;
+        if (loop_delta_us > loop_max_us) {
+            loop_max_us = loop_delta_us;
+        }
+        const uint32_t now_ms = static_cast<uint32_t>(loop_now_us / 1000);
 /* 步数与体温都由采样任务放在原子量里，这里每 20 ms 取一次注入界面：
            步数从 imu_sample.cpp 取，体温从 temp_sample.cpp 取。 */
         bridge.tick(now_ms, hb_imu_steps(), hb_temp_x100(), hb_temp_valid());
         app.tick();
 
-        /* 临时：每 2 秒报一次真实刷屏频率 */
+        /* 每 2 秒报一次真实刷屏频率 + 只读性能探针（均值取本窗口，最大为累计） */
         if (now_ms - last_report >= 2000u) {
-            const uint32_t cur = g_flush_count;
-            const uint32_t hz = (cur - last_count) / 2u;
+            const uint32_t cur = g_flush_count.load(std::memory_order_relaxed);
+            const uint32_t submitted = cur - last_count;
+            const uint32_t hz = submitted / 2u;
+            const uint32_t interval_count = g_frame_interval_count.load(std::memory_order_relaxed);
+            const uint32_t interval_sum = g_frame_interval_sum_us.load(std::memory_order_relaxed);
+            const uint32_t interval_samples = interval_count - last_interval_count;
+            const uint32_t interval_avg_us =
+                interval_samples != 0 ? (interval_sum - last_interval_sum) / interval_samples : 0u;
+            const uint32_t wait_sum = g_flush_wait_sum_us.load(std::memory_order_relaxed);
+            const uint32_t wait_avg_us = submitted != 0 ? (wait_sum - last_wait_sum) / submitted : 0u;
+            const uint32_t timeouts = g_flush_timeout_count.load(std::memory_order_relaxed);
+            const uint32_t loop_avg_us = loop_count != 0 ? loop_sum_us / loop_count : 0u;
             ESP_LOGI(kTag, "刷屏频率约 %u 次/秒", (unsigned)hz);
+            ESP_LOGI(kTag,
+                     "性能(2s): 提交 %u 帧 | 帧间隔均值 %u us / 最大(累计) %u us | "
+                     "flush 等待均值 %u us / 最大(累计) %u us | 超时累计 %u | "
+                     "主循环均值 %u us / 最大 %u us",
+                     (unsigned)submitted, (unsigned)interval_avg_us,
+                     (unsigned)g_frame_interval_max_us.load(std::memory_order_relaxed),
+                     (unsigned)wait_avg_us,
+                     (unsigned)g_flush_wait_max_us.load(std::memory_order_relaxed),
+                     (unsigned)timeouts, (unsigned)loop_avg_us, (unsigned)loop_max_us);
             last_count = cur;
+            last_interval_count = interval_count;
+            last_interval_sum = interval_sum;
+            last_wait_sum = wait_sum;
+            loop_count = 0;
+            loop_sum_us = 0;
+            loop_max_us = 0;
             last_report = now_ms;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
