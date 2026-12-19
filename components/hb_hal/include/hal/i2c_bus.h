@@ -38,6 +38,15 @@ public:
     /// 扫描 0x08–0x77，日志输出在线设备（自检用）。
     void scan() const;
 
+    /// 传输统计（只增不减，供串口自检 / 性能日志读取）。
+    struct Stats {
+        uint32_t reads = 0;         ///< 成功读次数
+        uint32_t writes = 0;        ///< 成功写次数
+        uint32_t fails = 0;         ///< 重试后仍失败的次数
+        esp_err_t lastErr = ESP_OK; ///< 最近一次失败的原始错误码（TIMEOUT / NACK 可区分）
+    };
+    Stats stats() const;
+
 private:
     I2CBus() = default;
 
@@ -52,6 +61,7 @@ private:
     };
 
     mutable std::mutex m_mutex;
+    mutable Stats m_stats;
     i2c_master_bus_handle_t m_bus = nullptr;
     uint32_t m_hz = 400000;
     Device m_devices[kMaxDevices]{};

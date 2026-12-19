@@ -28,6 +28,37 @@ const char * gt9xxx_tag = "gt9xxx";
 i2c_master_bus_handle_t myiic1_bus_handle;     /* 总线句柄 */
 i2c_master_dev_handle_t gt9xxx_handle = NULL;
 
+/* 触摸事务超时（原代码用 -1 = portMAX_DELAY，即等到天荒地老）。
+ * 一次触摸传输（读 4 字节坐标）在 400 kHz 下只要几十 us，100 ms 已经极其宽松；
+ * 而用 -1 时一旦总线真卡住，调用者会永久阻塞，还会一直攥着 IDF 的总线信号量，
+ * 把共用这条总线的 MPU6050 一起拖死（触摸扫描跑在 LVGL 任务里，表现就是界面冻住 + 任务看门狗）。 */
+#define GT9XXX_XFER_TIMEOUT_MS   100
+
+/* SCL 从机拉伸等待上限（IDF i2c_device_config_t.scl_wait_us）。
+ * IDF 默认只有 2 ms（I2C_LL_SCL_WAIT_US_VAL_DEFAULT），从机稍微拉伸一下就被判成超时；
+ * IDF 自己的 i2c_master_probe 用的就是 20 ms，这里对齐，避免把正常拉伸误判成总线故障。 */
+#define GT9XXX_SCL_WAIT_US       20000
+
+/* 触摸传输失败计数：原来的返回值全被调用者丢弃，总线出问题在日志里完全看不见。 */
+static uint32_t s_gt9xxx_xfer_fail;
+
+static void gt9xxx_note_xfer(esp_err_t ret, const char *what, uint16_t reg)
+{
+    if (ret == ESP_OK)
+    {
+        return;
+    }
+
+    ++s_gt9xxx_xfer_fail;
+
+    /* 每 20 次打一条，偶发失败不刷屏，持续失败一定看得见 */
+    if ((s_gt9xxx_xfer_fail % 20) == 1)
+    {
+        ESP_LOGW(gt9xxx_tag, "%s reg=0x%04X 失败 (%s)，累计 %u 次",
+                 what, reg, esp_err_to_name(ret), (unsigned)s_gt9xxx_xfer_fail);
+    }
+}
+
 /* 注意: 除了GT9271支持10点触摸之外, 其他触摸芯片只支持 5点触摸 */
 uint8_t g_gt_tnum = 5;      /* 默认支持的触摸屏点数(5点触摸) */
 
@@ -54,9 +85,11 @@ esp_err_t gt9xxx_wr_reg(uint16_t reg, uint8_t *buf, uint8_t len)
 
     memcpy(wr_buf + 2, buf, len);     /* 拷贝数据至存储区当中 */
 
-    ret = i2c_master_transmit(gt9xxx_handle, wr_buf, 2 + len,-1);
+    ret = i2c_master_transmit(gt9xxx_handle, wr_buf, 2 + len, GT9XXX_XFER_TIMEOUT_MS);
 
     free(wr_buf);                      /* 发送完成释放内存 */
+
+    gt9xxx_note_xfer(ret, "写寄存器", reg);
 
     return ret;
 }
@@ -71,10 +104,17 @@ esp_err_t gt9xxx_wr_reg(uint16_t reg, uint8_t *buf, uint8_t len)
 esp_err_t gt9xxx_rd_reg(uint16_t reg, uint8_t *buf, uint8_t len)
 {
     uint8_t memaddr_buf[2];
+    esp_err_t ret;
+
     memaddr_buf[0]  = reg >> 8;
     memaddr_buf[1]  = reg & 0XFF;
 
-    return i2c_master_transmit_receive(gt9xxx_handle, memaddr_buf, sizeof(memaddr_buf), buf, len, -1);
+    ret = i2c_master_transmit_receive(gt9xxx_handle, memaddr_buf, sizeof(memaddr_buf), buf, len,
+                                      GT9XXX_XFER_TIMEOUT_MS);
+
+    gt9xxx_note_xfer(ret, "读寄存器", reg);
+
+    return ret;
 }
 
 /**
@@ -114,6 +154,7 @@ esp_err_t gt9xxx_init(void)
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,      /* 从机地址长度 */
         .scl_speed_hz    = 400000,                  /* 传输速率 */
         .device_address  = GT9XXX_DEV_ID,           /* 从机7位的地址 */
+        .scl_wait_us     = GT9XXX_SCL_WAIT_US,      /* SCL 拉伸等待上限(默认只有 2ms) */
     };
     /* I2C总线上添加gt9xxx设备 */
     ESP_ERROR_CHECK(i2c_master_bus_add_device(myiic1_bus_handle, &gt9xxx_i2c_dev_conf, &gt9xxx_handle));
